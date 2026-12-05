@@ -7,6 +7,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { BUDGET_FILTERS, CATEGORIES, OCCASIONS } from '../data/storeConfig';
 import { subscribeActiveProducts } from '../services/productService';
 import { Product } from '../types/store';
+import { filterProductsForSearch, matchesCategoryFilter } from '../utils/search';
 
 const RECIPIENTS = [
   'Parents',
@@ -68,8 +69,11 @@ export const ShopPage: React.FC = () => {
   };
 
   const filteredProducts = useMemo(() => {
-    const list = products.filter((p) => {
-      if (selectedCategory !== 'All' && p.categorySlug !== selectedCategory) return false;
+    const searchMatched = queryText.trim()
+      ? filterProductsForSearch(products, queryText, selectedCategory)
+      : products.filter((p) => matchesCategoryFilter(p, selectedCategory));
+
+    const list = searchMatched.filter((p) => {
       if (maxPrice !== null && p.price > maxPrice) return false;
       if (
         selectedRecipient !== 'All' &&
@@ -82,15 +86,6 @@ export const ShopPage: React.FC = () => {
         !(p.occasion || []).some((o) => o.toLowerCase().includes(selectedOccasion.toLowerCase()))
       ) {
         return false;
-      }
-      if (queryText.trim()) {
-        const q = queryText.toLowerCase();
-        const matches =
-          p.name.toLowerCase().includes(q) ||
-          p.description.toLowerCase().includes(q) ||
-          p.category.toLowerCase().includes(q) ||
-          (p.sku || '').toLowerCase().includes(q);
-        if (!matches) return false;
       }
       return true;
     });
@@ -260,7 +255,7 @@ export const ShopPage: React.FC = () => {
           </aside>
 
           {/* Main Grid */}
-          <div className="flex-1 space-y-6">
+          <div className="flex-1 min-w-0 space-y-6">
             <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-gold-light/50">
               <div className="flex items-center gap-3">
                 <button
@@ -385,12 +380,16 @@ export const ShopPage: React.FC = () => {
                 <div className="col-span-full py-16 sm:py-20 flex flex-col items-center justify-center text-center space-y-4 bg-cream-dark rounded-2xl sm:rounded-3xl border border-gold-light/60 p-6 sm:p-8">
                   <LayoutGrid className="w-12 h-12 sm:w-14 sm:h-14 text-gold-light" />
                   <div className="space-y-1">
-                    <h3 className="text-lg sm:text-xl font-serif font-black text-burgundy uppercase">
-                      No matching gifts found
+                    <h3 className="text-lg sm:text-xl font-serif font-black text-burgundy">
+                      {queryText.trim()
+                        ? `No gifts found for '${queryText.trim()}'. Try another word.`
+                        : 'No matching gifts found'}
                     </h3>
-                    <p className="text-xs sm:text-sm text-stone-600 max-w-sm">
+                    <p className="text-xs sm:text-sm text-stone-600 max-w-md mx-auto">
                       {products.length === 0
                         ? 'Our storefront catalog is currently being curated.'
+                        : queryText.trim()
+                        ? 'Try checking your spelling, switching the category to All, or clearing active filters.'
                         : 'Try removing a filter or broadening your price range.'}
                     </p>
                   </div>

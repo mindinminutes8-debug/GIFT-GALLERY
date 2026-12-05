@@ -27,17 +27,26 @@
 }
 
 @layer base {
-  html,
-  body {
+  html {
     -webkit-tap-highlight-color: transparent;
-    overflow-x: hidden;
+    max-width: 100%;
+    overflow-x: clip;
   }
 
   body {
+    -webkit-tap-highlight-color: transparent;
+    overflow-x: hidden;
+    max-width: 100%;
+    width: 100%;
     background-color: var(--color-cream);
     font-family: var(--font-sans);
     color: var(--color-text-main);
     -webkit-font-smoothing: antialiased;
+  }
+
+  #root {
+    max-width: 100%;
+    width: 100%;
   }
 
   body ::selection,

@@ -132,6 +132,44 @@ export const SidebarDrawer: React.FC = () => {
 
             <div className="flex-1 overflow-y-auto no-scrollbar py-6 space-y-6">
               <div className="px-6 space-y-2">
+                <h4 className="text-[11px] font-black uppercase tracking-[0.25em] text-burgundy">
+                  Quick Navigation
+                </h4>
+                <div className="grid grid-cols-2 gap-2 pt-1">
+                  <Link
+                    to="/shop"
+                    onClick={closeSidebar}
+                    className="min-h-[44px] px-3 py-2 bg-cream-dark border border-gold-light/70 rounded-xl flex items-center justify-center text-xs font-bold text-burgundy hover:bg-gold/15 hover:border-gold transition-colors"
+                  >
+                    All Gifts
+                  </Link>
+                  <Link
+                    to="/category/personalized"
+                    onClick={closeSidebar}
+                    className="min-h-[44px] px-3 py-2 bg-cream-dark border border-gold-light/70 rounded-xl flex items-center justify-center text-xs font-bold text-burgundy hover:bg-gold/15 hover:border-gold transition-colors"
+                  >
+                    Personalized
+                  </Link>
+                  <Link
+                    to="/category/hampers"
+                    onClick={closeSidebar}
+                    className="min-h-[44px] px-3 py-2 bg-cream-dark border border-gold-light/70 rounded-xl flex items-center justify-center text-xs font-bold text-burgundy hover:bg-gold/15 hover:border-gold transition-colors"
+                  >
+                    Hampers
+                  </Link>
+                  <Link
+                    to="/book-appointment"
+                    onClick={closeSidebar}
+                    className="min-h-[44px] px-3 py-2 bg-cream-dark border border-gold-light/70 rounded-xl flex items-center justify-center text-xs font-bold text-burgundy hover:bg-gold/15 hover:border-gold transition-colors"
+                  >
+                    Appointments
+                  </Link>
+                </div>
+              </div>
+
+              <div className="h-px bg-gold-light/30 mx-6" />
+
+              <div className="px-6 space-y-2">
                 <div className="flex items-center justify-between">
                   <h4 className="text-[11px] font-black uppercase tracking-[0.25em] text-burgundy">
                     Shop by Category

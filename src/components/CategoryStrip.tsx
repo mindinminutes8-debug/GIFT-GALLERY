@@ -59,8 +59,8 @@ export const CategoryStrip: React.FC = () => {
 
   return (
     <>
-      <div className="bg-cream-dark/95 backdrop-blur-xs border-b border-gold-light/40 relative md:sticky md:top-20 z-30 overflow-hidden">
-        <div className="max-w-7xl mx-auto relative flex items-center">
+      <div className="w-full max-w-full bg-cream-dark/95 backdrop-blur-xs border-b border-gold-light/40 relative lg:sticky lg:top-20 z-30 overflow-hidden">
+        <div className="w-full max-w-[1600px] mx-auto relative flex items-center">
           <div className="hidden md:flex absolute left-0 top-0 bottom-0 w-16 sm:w-20 bg-gradient-to-r from-cream-dark via-cream-dark/90 to-transparent z-20 items-center justify-start pl-2 pointer-events-none">
             <button
               onClick={() => scrollByDir('left')}

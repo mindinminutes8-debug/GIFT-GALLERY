@@ -1,15 +1,19 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
+  AlertCircle,
   Award,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Gift,
   Heart,
+  Loader2,
   Menu,
   MessageCircle,
   Phone,
+  RefreshCw,
   Search,
   ShieldCheck,
   ShoppingBag,
@@ -22,9 +26,283 @@ import { useAuth } from '../contexts/AuthContext';
 import { useCart } from '../contexts/CartContext';
 import { useNavigation } from '../contexts/NavigationContext';
 import { useWishlist } from '../contexts/WishlistContext';
-import { fetchActiveProductsFromSupabase } from '../services/productService';
+import { subscribeActiveProducts } from '../services/productService';
 import { Category, Product } from '../types/store';
 import { formatINR } from '../utils/formatters';
+import { filterCategoriesForSearch, filterProductsForSearch } from '../utils/search';
+
+interface SearchBarSlotProps {
+  containerRef: React.RefObject<HTMLDivElement | null>;
+  searchQuery: string;
+  debouncedQuery: string;
+  selectedCategory: string;
+  dropdownOpen: boolean;
+  isSearching: boolean;
+  catalogError: string | null;
+  matchedProducts: Product[];
+  totalMatchedCount: number;
+  matchedCategories: Category[];
+  failedImages: Record<string, boolean>;
+  onQueryChange: (val: string) => void;
+  onCategoryChange: (val: string) => void;
+  onFocusInput: () => void;
+  onKeyDownInput: (e: React.KeyboardEvent<HTMLInputElement>) => void;
+  onClearQuery: () => void;
+  onSubmit: (e?: React.FormEvent) => void;
+  onSelectCategoryLink: (slug: string) => void;
+  onSelectProductLink: () => void;
+  onRetryCatalog: () => void;
+  onImageError: (productId: string) => void;
+  isCompactMobile?: boolean;
+}
+
+const SearchBarSlot: React.FC<SearchBarSlotProps> = ({
+  containerRef,
+  searchQuery,
+  debouncedQuery,
+  selectedCategory,
+  dropdownOpen,
+  isSearching,
+  catalogError,
+  matchedProducts,
+  totalMatchedCount,
+  matchedCategories,
+  failedImages,
+  onQueryChange,
+  onCategoryChange,
+  onFocusInput,
+  onKeyDownInput,
+  onClearQuery,
+  onSubmit,
+  onSelectCategoryLink,
+  onSelectProductLink,
+  onRetryCatalog,
+  onImageError,
+  isCompactMobile = false,
+}) => {
+  const activeQuery = debouncedQuery.trim();
+  const showDropdown = dropdownOpen && searchQuery.trim().length > 0;
+
+  return (
+    <div ref={containerRef} className="w-full relative z-30 min-w-0">
+      <form
+        onSubmit={onSubmit}
+        role="search"
+        className="w-full h-[46px] flex items-center bg-white border-[1.5px] border-[#C9A227] rounded-xl overflow-hidden transition-all duration-150 focus-within:border-[#9E7B12] focus-within:ring-[3px] focus-within:ring-[#C9A227]/25 focus-within:shadow-[0_0_14px_rgba(201,162,39,0.28)]"
+      >
+        {/* Category Dropdown */}
+        <div
+          className={`relative h-full shrink-0 border-r border-[#C9A227]/45 bg-[#FDFBF5] flex items-center ${
+            isCompactMobile ? 'w-[72px] sm:w-[112px]' : 'w-[92px] xl:w-[98px] 2xl:w-[116px]'
+          }`}
+        >
+          <select
+            value={selectedCategory}
+            onChange={(e) => onCategoryChange(e.target.value)}
+            className="w-full h-full pl-2.5 pr-6 bg-transparent text-xs sm:text-[13px] font-bold text-[#5A1010] outline-none cursor-pointer appearance-none truncate"
+            aria-label="Filter search by category"
+          >
+            <option value="All" className="bg-white text-[#5A1010]">
+              All
+            </option>
+            {CATEGORIES.map((cat) => (
+              <option key={cat.slug} value={cat.slug} className="bg-white text-[#5A1010]">
+                {cat.name}
+              </option>
+            ))}
+          </select>
+          <ChevronDown
+            className="w-3.5 h-3.5 text-[#5A1010] absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none"
+            aria-hidden="true"
+          />
+        </div>
+
+        {/* Search Input with visible search icon */}
+        <div className="flex-1 min-w-0 h-full flex items-center pl-2.5 pr-1 gap-2 bg-white">
+          <Search
+            className="w-4 h-4 text-[#5A1010]/70 shrink-0 pointer-events-none"
+            aria-hidden="true"
+          />
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => onQueryChange(e.target.value)}
+            onFocus={onFocusInput}
+            onKeyDown={onKeyDownInput}
+            placeholder="Search gifts, hampers, occasions..."
+            aria-label="Search gifts, hampers, occasions"
+            autoComplete="off"
+            className="w-full min-w-0 h-full bg-transparent text-[13px] sm:text-sm font-medium text-[#5A1010] placeholder:text-gray-500 outline-none"
+          />
+          {searchQuery && (
+            <button
+              type="button"
+              onClick={onClearQuery}
+              className="p-1.5 text-[#5A1010]/55 hover:text-[#5A1010] hover:bg-cream-dark rounded-full shrink-0 transition-colors"
+              aria-label="Clear search text"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
+
+        {/* Solid Maroon Search Button */}
+        <button
+          type="submit"
+          className={`h-full bg-[#5A1010] hover:bg-[#4A0E0E] active:bg-[#3A0A0A] text-white font-bold text-xs sm:text-[13px] tracking-wide flex items-center justify-center gap-1.5 transition-colors shrink-0 cursor-pointer ${
+            isCompactMobile ? 'px-3 sm:px-4' : 'px-3.5 xl:px-4'
+          }`}
+          aria-label="Search gifts"
+        >
+          <Search className="w-4 h-4 text-white shrink-0" aria-hidden="true" />
+          <span className="whitespace-nowrap">Search</span>
+        </button>
+      </form>
+
+      {/* Live Search Suggestions Dropdown */}
+      <AnimatePresence>
+        {showDropdown && (
+          <motion.div
+            initial={{ opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 6 }}
+            transition={{ duration: 0.15 }}
+            role="listbox"
+            aria-label="Search suggestions"
+            className="absolute top-full left-0 right-0 mt-1.5 bg-white rounded-xl border border-[#C9A227]/60 shadow-2xl overflow-hidden z-50 max-h-[75vh] overflow-y-auto"
+          >
+            {isSearching ? (
+              <div className="px-4 py-5 flex items-center justify-center gap-2.5 text-sm font-medium text-[#5A1010]">
+                <Loader2 className="w-4 h-4 animate-spin text-[#C9A227] shrink-0" />
+                <span>Searching...</span>
+              </div>
+            ) : catalogError ? (
+              <div className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-red-50/70 text-[#5A1010]">
+                <div className="flex items-start gap-2.5 min-w-0">
+                  <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+                  <p className="text-xs sm:text-sm font-medium text-red-800 leading-snug">
+                    Unable to load gift catalog right now. Please try again.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={onRetryCatalog}
+                  className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#5A1010] hover:bg-[#4A0E0E] text-white text-xs font-bold shrink-0 transition-colors cursor-pointer"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  Retry
+                </button>
+              </div>
+            ) : (
+              <div className="p-3 sm:p-3.5 space-y-3">
+                {matchedCategories.length > 0 && (
+                  <div className="space-y-1.5">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-[#5A1010]/70 block px-1">
+                      Categories
+                    </span>
+                    <div className="flex flex-wrap gap-1.5 px-1">
+                      {matchedCategories.map((c) => (
+                        <button
+                          key={c.slug}
+                          type="button"
+                          onClick={() => onSelectCategoryLink(c.slug)}
+                          className="px-2.5 py-1 rounded-lg bg-cream-dark hover:bg-[#C9A227]/20 text-xs font-bold text-[#5A1010] border border-[#C9A227]/40 transition-colors cursor-pointer"
+                        >
+                          {c.name}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {matchedProducts.length > 0 ? (
+                  <>
+                    <div
+                      className={`space-y-1 ${
+                        matchedCategories.length > 0 ? 'pt-2.5 border-t border-gold-light/40' : ''
+                      }`}
+                    >
+                      <span className="text-[11px] font-bold uppercase tracking-wider text-[#5A1010]/70 block px-1 pb-0.5">
+                        Matching Gifts
+                      </span>
+                      {matchedProducts.map((p) => (
+                        <Link
+                          key={p.id}
+                          to={`/product/${p.id}`}
+                          onClick={onSelectProductLink}
+                          className="flex items-center gap-3 p-2 rounded-lg hover:bg-cream-dark transition-colors group"
+                        >
+                          {p.image && !failedImages[p.id] ? (
+                            <img
+                              src={p.image}
+                              alt={p.name}
+                              referrerPolicy="no-referrer"
+                              onError={() => onImageError(p.id)}
+                              className="w-11 h-11 object-cover rounded-lg border border-gold-light/60 shrink-0 bg-cream-dark"
+                            />
+                          ) : (
+                            <div className="w-11 h-11 rounded-lg border border-gold-light/60 bg-cream-dark flex items-center justify-center text-[#5A1010]/60 shrink-0">
+                              <Gift className="w-5 h-5" />
+                            </div>
+                          )}
+                          <div className="flex-1 min-w-0">
+                            <p className="text-xs sm:text-sm font-bold text-[#5A1010] group-hover:text-burgundy-light truncate">
+                              {p.name}
+                            </p>
+                            <div className="flex items-center gap-2 mt-0.5">
+                              <span className="text-xs font-mono font-bold text-[#9E7B12] tabular-nums">
+                                {formatINR(p.price)}
+                              </span>
+                              {p.category && (
+                                <span className="text-[11px] text-stone-500 truncate">
+                                  · {p.category}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                          <ChevronRight className="w-4 h-4 text-stone-400 group-hover:text-[#5A1010] shrink-0 transition-transform group-hover:translate-x-0.5" />
+                        </Link>
+                      ))}
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => onSubmit()}
+                      className="w-full py-2.5 px-3 bg-cream-dark hover:bg-[#C9A227]/20 text-xs sm:text-sm font-bold text-[#5A1010] rounded-lg border border-[#C9A227]/40 transition-colors text-center cursor-pointer"
+                    >
+                      View all {totalMatchedCount} result{totalMatchedCount === 1 ? '' : 's'} for
+                      &nbsp;&apos;{activeQuery}&apos; →
+                    </button>
+                  </>
+                ) : (
+                  <div
+                    className={`py-4 px-2 text-center space-y-2 ${
+                      matchedCategories.length > 0 ? 'pt-3 border-t border-gold-light/40' : ''
+                    }`}
+                  >
+                    <p className="text-xs sm:text-sm font-semibold text-[#5A1010]">
+                      No gifts found for &apos;{activeQuery || searchQuery.trim()}&apos;. Try
+                      another word.
+                    </p>
+                    {selectedCategory !== 'All' && (
+                      <button
+                        type="button"
+                        onClick={() => onCategoryChange('All')}
+                        className="text-xs font-bold text-[#9E7B12] hover:text-[#5A1010] underline cursor-pointer"
+                      >
+                        Search across all categories
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+};
 
 export const Header: React.FC = () => {
   const { items, subtotal } = useCart();
@@ -32,20 +310,24 @@ export const Header: React.FC = () => {
   const { openSidebar, openCart } = useNavigation();
   const { user, loyaltyPoints, isAdmin } = useAuth();
 
-  const [searchQuery, setSearchQuery] = useState('');
-  const [selectedCategory, setSelectedCategory] = useState('All');
-  const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
-  const [dropdownOpen, setDropdownOpen] = useState(false);
-  const [results, setResults] = useState<{ products: Product[]; categories: Category[] }>({
-    products: [],
-    categories: [],
-  });
-  const [announcementIdx, setAnnouncementIdx] = useState(0);
-
   const location = useLocation();
   const navigate = useNavigate();
+
+  const [searchQuery, setSearchQuery] = useState('');
+  const [debouncedQuery, setDebouncedQuery] = useState('');
+  const [isDebouncing, setIsDebouncing] = useState(false);
+  const [selectedCategory, setSelectedCategory] = useState('All');
+  const [dropdownOpen, setDropdownOpen] = useState(false);
+  const [announcementIdx, setAnnouncementIdx] = useState(0);
+
+  const [catalogProducts, setCatalogProducts] = useState<Product[]>([]);
+  const [catalogLoading, setCatalogLoading] = useState(true);
+  const [catalogError, setCatalogError] = useState<string | null>(null);
+  const [catalogReloadKey, setCatalogReloadKey] = useState(0);
+  const [failedImages, setFailedImages] = useState<Record<string, boolean>>({});
+
   const desktopSearchRef = useRef<HTMLDivElement>(null);
-  const mobileInputRef = useRef<HTMLInputElement>(null);
+  const mobileSearchRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const timer = setInterval(() => {
@@ -55,81 +337,195 @@ export const Header: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    if (searchQuery.trim().length > 1) {
-      const timer = setTimeout(async () => {
-        try {
-          const allActive = await fetchActiveProductsFromSupabase();
-          const qLower = searchQuery.toLowerCase();
-          const matchingProducts = allActive
-            .filter((p) => {
-              const matchesText =
-                p.name.toLowerCase().includes(qLower) ||
-                p.sku.toLowerCase().includes(qLower) ||
-                p.category.toLowerCase().includes(qLower);
-              const matchesCat =
-                selectedCategory === 'All' || p.categorySlug === selectedCategory;
-              return matchesText && matchesCat;
-            })
-            .slice(0, 4);
-          const matchingCategories = CATEGORIES.filter((c) =>
-            c.name.toLowerCase().includes(qLower)
-          ).slice(0, 3);
-          setResults({ products: matchingProducts, categories: matchingCategories });
-          setDropdownOpen(true);
-        } catch {
-          const matchingCategories = CATEGORIES.filter((c) =>
-            c.name.toLowerCase().includes(searchQuery.toLowerCase())
-          ).slice(0, 3);
-          setResults({ products: [], categories: matchingCategories });
-          setDropdownOpen(true);
-        }
-      }, 250);
-      return () => clearTimeout(timer);
-    }
-    setDropdownOpen(false);
-    setResults({ products: [], categories: [] });
-  }, [searchQuery, selectedCategory]);
+    setCatalogLoading(true);
+    setCatalogError(null);
+    const unsubscribe = subscribeActiveProducts(
+      (products) => {
+        setCatalogProducts(products);
+        setCatalogError(null);
+        setCatalogLoading(false);
+      },
+      (err) => {
+        setCatalogProducts([]);
+        setCatalogError(err?.message || 'Unable to load gift catalog right now.');
+        setCatalogLoading(false);
+      }
+    );
+    return () => unsubscribe();
+  }, [catalogReloadKey]);
 
   useEffect(() => {
-    setMobileSearchOpen(false);
+    if (location.pathname === '/shop') {
+      const params = new URLSearchParams(location.search);
+      const q = params.get('q') || '';
+      const cat = params.get('category') || 'All';
+      setSearchQuery(q);
+      setDebouncedQuery(q);
+      setIsDebouncing(false);
+      setSelectedCategory(cat);
+    }
     setDropdownOpen(false);
-  }, [location.pathname]);
+  }, [location.pathname, location.search]);
+
+  useEffect(() => {
+    const trimmed = searchQuery.trim();
+    if (!trimmed) {
+      setDebouncedQuery('');
+      setIsDebouncing(false);
+      setDropdownOpen(false);
+      return;
+    }
+
+    setIsDebouncing(true);
+    const timer = setTimeout(() => {
+      setDebouncedQuery(searchQuery);
+      setIsDebouncing(false);
+    }, 250);
+
+    return () => clearTimeout(timer);
+  }, [searchQuery]);
 
   useEffect(() => {
     const onMouseDown = (e: MouseEvent) => {
-      if (desktopSearchRef.current && !desktopSearchRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      const inDesktop = desktopSearchRef.current?.contains(target) ?? false;
+      const inMobile = mobileSearchRef.current?.contains(target) ?? false;
+      if (!inDesktop && !inMobile) {
         setDropdownOpen(false);
       }
     };
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setDropdownOpen(false);
+      }
+    };
+
     document.addEventListener('mousedown', onMouseDown);
-    return () => document.removeEventListener('mousedown', onMouseDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onMouseDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
   }, []);
 
-  useEffect(() => {
-    if (mobileSearchOpen && mobileInputRef.current) {
-      mobileInputRef.current.focus();
-    }
-  }, [mobileSearchOpen]);
+  const allMatchedProducts = useMemo(() => {
+    if (!debouncedQuery.trim()) return [];
+    return filterProductsForSearch(catalogProducts, debouncedQuery, selectedCategory);
+  }, [catalogProducts, debouncedQuery, selectedCategory]);
 
-  const handleSearchSubmit = (e?: React.FormEvent, override?: string) => {
-    e?.preventDefault();
-    const q = override === undefined ? searchQuery : override;
-    if (!q.trim() && selectedCategory === 'All') return;
-    const params = new URLSearchParams();
-    if (q.trim()) params.set('q', q.trim());
-    if (selectedCategory !== 'All') params.set('category', selectedCategory);
-    navigate(`/shop?${params.toString()}`);
-    setMobileSearchOpen(false);
+  const suggestedProducts = useMemo(() => allMatchedProducts.slice(0, 6), [allMatchedProducts]);
+
+  const suggestedCategories = useMemo(() => {
+    if (!debouncedQuery.trim()) return [];
+    return filterCategoriesForSearch(debouncedQuery, selectedCategory).slice(0, 3);
+  }, [debouncedQuery, selectedCategory]);
+
+  const handleQueryChange = useCallback((val: string) => {
+    setSearchQuery(val);
+    if (val.trim().length > 0) {
+      setDropdownOpen(true);
+    } else {
+      setDropdownOpen(false);
+    }
+  }, []);
+
+  const handleCategoryChange = useCallback(
+    (val: string) => {
+      setSelectedCategory(val);
+      if (searchQuery.trim().length > 0) {
+        setDropdownOpen(true);
+      }
+    },
+    [searchQuery]
+  );
+
+  const handleFocusInput = useCallback(() => {
+    if (searchQuery.trim().length > 0) {
+      setDropdownOpen(true);
+    }
+  }, [searchQuery]);
+
+  const handleKeyDownInput = useCallback((e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Escape') {
+      setDropdownOpen(false);
+      e.currentTarget.blur();
+    }
+  }, []);
+
+  const handleClearQuery = useCallback(() => {
+    setSearchQuery('');
+    setDebouncedQuery('');
+    setIsDebouncing(false);
     setDropdownOpen(false);
-  };
+  }, []);
+
+  const handleSearchSubmit = useCallback(
+    (e?: React.FormEvent) => {
+      e?.preventDefault();
+      const trimmed = searchQuery.trim();
+      if (!trimmed && selectedCategory === 'All') return;
+      const params = new URLSearchParams();
+      if (trimmed) params.set('q', trimmed);
+      if (selectedCategory !== 'All') params.set('category', selectedCategory);
+      navigate(`/shop?${params.toString()}`);
+      setDropdownOpen(false);
+    },
+    [navigate, searchQuery, selectedCategory]
+  );
+
+  const handleSelectCategoryLink = useCallback(
+    (slug: string) => {
+      navigate(`/category/${slug}`);
+      setDropdownOpen(false);
+    },
+    [navigate]
+  );
+
+  const handleSelectProductLink = useCallback(() => {
+    setDropdownOpen(false);
+  }, []);
+
+  const handleRetryCatalog = useCallback(() => {
+    setCatalogReloadKey((k) => k + 1);
+  }, []);
+
+  const handleImageError = useCallback((productId: string) => {
+    setFailedImages((prev) => ({ ...prev, [productId]: true }));
+  }, []);
 
   const totalItems = items.reduce((sum, item) => sum + item.quantity, 0);
+  const isSearching = catalogLoading || isDebouncing;
+
+  const sharedSearchProps = {
+    searchQuery,
+    debouncedQuery,
+    selectedCategory,
+    dropdownOpen,
+    isSearching,
+    catalogError,
+    matchedProducts: suggestedProducts,
+    totalMatchedCount: allMatchedProducts.length,
+    matchedCategories: suggestedCategories,
+    failedImages,
+    onQueryChange: handleQueryChange,
+    onCategoryChange: handleCategoryChange,
+    onFocusInput: handleFocusInput,
+    onKeyDownInput: handleKeyDownInput,
+    onClearQuery: handleClearQuery,
+    onSubmit: handleSearchSubmit,
+    onSelectCategoryLink: handleSelectCategoryLink,
+    onSelectProductLink: handleSelectProductLink,
+    onRetryCatalog: handleRetryCatalog,
+    onImageError: handleImageError,
+  };
 
   return (
     <>
-      <div className="bg-burgundy text-white text-[11px] md:text-xs font-semibold py-2 px-3 sm:px-4 relative z-50 overflow-hidden border-b border-burgundy-light/40">
-        <div className="max-w-7xl mx-auto flex items-center justify-between gap-3">
+      <div className="w-full max-w-full bg-burgundy text-white text-[11px] md:text-xs font-semibold py-2 px-3 sm:px-4 relative z-50 overflow-hidden border-b border-burgundy-light/40">
+        <div className="w-full max-w-[1600px] mx-auto flex items-center justify-between gap-2 sm:gap-3 min-w-0">
           <button
+            type="button"
             onClick={() =>
               setAnnouncementIdx(
                 (prev) =>
@@ -150,7 +546,7 @@ export const Header: React.FC = () => {
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -10 }}
                 transition={{ duration: 0.3 }}
-                className="w-full flex items-center justify-center gap-2"
+                className="w-full flex items-center justify-center gap-2 min-w-0"
               >
                 <span className="truncate">{STORE_INFO.announcements[announcementIdx]}</span>
               </motion.div>
@@ -158,6 +554,7 @@ export const Header: React.FC = () => {
           </div>
 
           <button
+            type="button"
             onClick={() =>
               setAnnouncementIdx((prev) => (prev + 1) % STORE_INFO.announcements.length)
             }
@@ -170,7 +567,7 @@ export const Header: React.FC = () => {
           <div className="flex items-center shrink-0 pl-2 sm:pl-3 border-l border-white/20">
             <a
               href={STORE_INFO.phone.tel}
-              className="hidden md:flex items-center gap-2 text-white hover:text-gold transition-colors text-xs"
+              className="hidden md:flex items-center gap-2 text-white hover:text-gold transition-colors text-xs whitespace-nowrap"
               aria-label={`Call us at ${STORE_INFO.phone.display}`}
             >
               <Phone className="w-3.5 h-3.5 text-gold shrink-0" />
@@ -194,183 +591,68 @@ export const Header: React.FC = () => {
         </div>
       </div>
 
-      <header className="sticky top-0 z-40 bg-white border-b border-gold-light/60 shadow-xs">
-        <div className="max-w-7xl mx-auto px-2.5 sm:px-5 lg:px-8">
-          <div className="flex items-center justify-between gap-2 sm:gap-3 lg:gap-4 xl:gap-6 h-[52px] sm:h-16 md:h-20 relative">
-            <div className="flex items-center gap-1 sm:gap-2.5 shrink-0 min-w-0">
+      <header className="sticky top-0 z-40 w-full max-w-full bg-white border-b border-gold-light/60 shadow-xs">
+        <div className="w-full max-w-[1600px] mx-auto px-2.5 sm:px-4 lg:px-5 xl:px-5 2xl:px-6">
+          <div className="flex items-center justify-between gap-1.5 sm:gap-2.5 lg:gap-3 xl:gap-3 2xl:gap-4 h-[52px] sm:h-16 lg:h-20 min-w-0 w-full">
+            <div className="flex items-center gap-1 sm:gap-2 shrink-0 min-w-0">
               <button
+                type="button"
                 onClick={openSidebar}
-                className="min-w-[44px] min-h-[44px] flex items-center justify-center hover:bg-cream-dark rounded-xl transition-colors text-burgundy"
+                className="w-9 h-9 sm:w-10 sm:h-10 flex items-center justify-center hover:bg-cream-dark rounded-xl transition-colors text-burgundy shrink-0 cursor-pointer"
                 aria-label="Open navigation menu"
               >
                 <Menu className="w-5 h-5 sm:w-6 sm:h-6" />
               </button>
               <Link
                 to="/"
-                className="text-base sm:text-xl md:text-[22px] font-serif font-black text-burgundy tracking-tight whitespace-nowrap uppercase hover:text-burgundy-light transition-colors truncate"
+                className="text-[14px] sm:text-lg lg:text-[18px] xl:text-[18px] 2xl:text-[21px] font-serif font-black text-burgundy tracking-tight whitespace-nowrap uppercase hover:text-burgundy-light transition-colors"
               >
                 Gift Gallery
               </Link>
             </div>
 
-            <div
-              ref={desktopSearchRef}
-              className="hidden md:flex flex-1 min-w-[180px] max-w-md xl:max-w-xl mx-1 lg:mx-2 relative z-30"
-            >
-              <form
-                onSubmit={handleSearchSubmit}
-                className="w-full flex items-center bg-cream-dark border-2 border-gold-light/80 rounded-2xl overflow-hidden focus-within:border-burgundy focus-within:ring-2 focus-within:ring-burgundy/20 transition-all shadow-xs"
-              >
-                <div className="relative w-[82px] shrink-0 border-r border-gold-light/60">
-                  <select
-                    value={selectedCategory}
-                    onChange={(e) => setSelectedCategory(e.target.value)}
-                    className="w-full h-11 pl-2.5 pr-4 bg-transparent text-xs font-bold text-stone-800 outline-none cursor-pointer appearance-none truncate hover:text-burgundy"
-                    aria-label="Select search category"
-                  >
-                    <option value="All">All</option>
-                    {CATEGORIES.map((cat) => (
-                      <option key={cat.slug} value={cat.slug}>
-                        {cat.name}
-                      </option>
-                    ))}
-                  </select>
-                  <ChevronDown className="w-3 h-3 text-stone-500 absolute right-1.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                </div>
-
-                <div className="flex-1 relative flex items-center min-w-0">
-                  <input
-                    type="text"
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    onFocus={() => {
-                      if (searchQuery.length > 1) setDropdownOpen(true);
-                    }}
-                    placeholder="Search gifts, mugs, hampers..."
-                    className="w-full flex-1 h-11 px-3.5 text-xs md:text-sm font-medium text-stone-900 bg-transparent outline-none placeholder:text-stone-500"
-                  />
-                  {searchQuery && (
-                    <button
-                      type="button"
-                      onClick={() => setSearchQuery('')}
-                      className="p-1 mr-1 text-stone-400 hover:text-stone-600 rounded-full shrink-0"
-                    >
-                      <X className="w-4 h-4" />
-                    </button>
-                  )}
-                </div>
-
-                <button
-                  type="submit"
-                  className="h-11 px-3.5 xl:px-5 bg-burgundy hover:bg-burgundy-light text-white font-bold flex items-center justify-center gap-1.5 transition-colors shrink-0"
-                  aria-label="Submit search"
-                >
-                  <Search className="w-4 h-4 text-gold shrink-0" />
-                  <span className="text-xs font-bold uppercase tracking-wider hidden xl:inline">
-                    Search
-                  </span>
-                </button>
-              </form>
-
-              <AnimatePresence>
-                {dropdownOpen && (results.products.length > 0 || results.categories.length > 0) && (
-                  <motion.div
-                    initial={{ opacity: 0, y: 8 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    exit={{ opacity: 0, y: 8 }}
-                    className="absolute top-full left-0 right-0 mt-2 bg-white rounded-2xl border border-gold-light shadow-2xl overflow-hidden z-50 p-4 space-y-4"
-                  >
-                    {results.categories.length > 0 && (
-                      <div className="space-y-1.5">
-                        <span className="text-[10px] font-black uppercase tracking-wider text-burgundy">
-                          Categories
-                        </span>
-                        <div className="flex flex-wrap gap-1.5">
-                          {results.categories.map((c) => (
-                            <button
-                              key={c.slug}
-                              type="button"
-                              onClick={() => {
-                                navigate(`/category/${c.slug}`);
-                                setDropdownOpen(false);
-                              }}
-                              className="px-2.5 py-1 rounded-lg bg-cream-dark hover:bg-gold/20 text-xs font-bold text-burgundy border border-gold-light/40 transition-colors"
-                            >
-                              {c.name}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-                    )}
-
-                    {results.products.length > 0 && (
-                      <div className="space-y-2 pt-2 border-t border-gold-light/30">
-                        <span className="text-[10px] font-black uppercase tracking-wider text-burgundy">
-                          Matching Gifts
-                        </span>
-                        <div className="space-y-1.5">
-                          {results.products.map((p) => (
-                            <Link
-                              key={p.id}
-                              to={`/product/${p.id}`}
-                              onClick={() => setDropdownOpen(false)}
-                              className="flex items-center gap-3 p-2 rounded-xl hover:bg-cream-dark transition-colors group"
-                            >
-                              <img
-                                src={p.image}
-                                alt={p.name}
-                                className="w-10 h-10 object-cover rounded-lg border border-gold-light/50"
-                              />
-                              <div className="flex-1 min-w-0">
-                                <p className="text-xs font-bold text-stone-900 group-hover:text-burgundy truncate">
-                                  {p.name}
-                                </p>
-                                <p className="text-[11px] font-mono font-bold text-gold">
-                                  {formatINR(p.price)}
-                                </p>
-                              </div>
-                              <ChevronRight className="w-3.5 h-3.5 text-stone-400 group-hover:text-burgundy group-hover:translate-x-1 transition-all" />
-                            </Link>
-                          ))}
-                        </div>
-                      </div>
-                    )}
-
-                    <button
-                      type="button"
-                      onClick={() => handleSearchSubmit()}
-                      className="w-full py-2 bg-cream-dark hover:bg-gold/15 text-xs font-bold text-burgundy rounded-xl border border-gold-light/40 transition-colors text-center"
-                    >
-                      View all results for &quot;{searchQuery}&quot; →
-                    </button>
-                  </motion.div>
-                )}
-              </AnimatePresence>
+            <div className="hidden lg:flex flex-1 min-w-[320px] max-w-[560px]">
+              <SearchBarSlot containerRef={desktopSearchRef} {...sharedSearchProps} />
             </div>
 
-            <div className="flex items-center gap-0.5 sm:gap-2 lg:gap-3 shrink-0">
-              <nav className="hidden lg:flex items-center gap-3.5 xl:gap-5 mr-1">
+            <div className="flex items-center gap-1 sm:gap-1.5 lg:gap-1.5 xl:gap-1.5 2xl:gap-2.5 shrink-0">
+              <nav
+                aria-label="Primary navigation"
+                className="hidden xl:flex items-center gap-2.5 2xl:gap-3.5 mr-0.5 2xl:mr-1"
+              >
                 <Link
                   to="/shop"
-                  className="text-xs font-bold uppercase tracking-wider text-stone-700 hover:text-burgundy transition-colors whitespace-nowrap shrink-0"
+                  className={`text-[11px] 2xl:text-xs font-bold uppercase tracking-normal 2xl:tracking-wider transition-colors whitespace-nowrap shrink-0 ${
+                    location.pathname === '/shop'
+                      ? 'text-burgundy underline underline-offset-4'
+                      : 'text-stone-700 hover:text-burgundy'
+                  }`}
                 >
                   All Gifts
                 </Link>
                 <Link
                   to="/category/personalized"
-                  className="text-xs font-bold uppercase tracking-wider text-stone-700 hover:text-burgundy transition-colors whitespace-nowrap shrink-0"
+                  className={`text-[11px] 2xl:text-xs font-bold uppercase tracking-normal 2xl:tracking-wider transition-colors whitespace-nowrap shrink-0 ${
+                    location.pathname.startsWith('/category/personalized')
+                      ? 'text-burgundy underline underline-offset-4'
+                      : 'text-stone-700 hover:text-burgundy'
+                  }`}
                 >
                   Personalized
                 </Link>
                 <Link
                   to="/category/hampers"
-                  className="text-xs font-bold uppercase tracking-wider text-stone-700 hover:text-burgundy transition-colors whitespace-nowrap shrink-0"
+                  className={`text-[11px] 2xl:text-xs font-bold uppercase tracking-normal 2xl:tracking-wider transition-colors whitespace-nowrap shrink-0 ${
+                    location.pathname.startsWith('/category/hampers')
+                      ? 'text-burgundy underline underline-offset-4'
+                      : 'text-stone-700 hover:text-burgundy'
+                  }`}
                 >
                   Hampers
                 </Link>
                 <Link
                   to="/book-appointment"
-                  className={`text-xs font-bold uppercase tracking-wider transition-colors whitespace-nowrap shrink-0 ${
+                  className={`text-[11px] 2xl:text-xs font-bold uppercase tracking-normal 2xl:tracking-wider transition-colors whitespace-nowrap shrink-0 ${
                     location.pathname === '/book-appointment'
                       ? 'text-burgundy underline underline-offset-4'
                       : 'text-stone-700 hover:text-burgundy'
@@ -378,101 +660,87 @@ export const Header: React.FC = () => {
                 >
                   Appointments
                 </Link>
-                <Link
-                  to="/gift-studio"
-                  className={`inline-flex items-center gap-1 text-xs font-bold uppercase tracking-wider px-2.5 py-1.5 rounded-xl border transition-colors whitespace-nowrap shrink-0 ${
-                    location.pathname === '/gift-studio'
-                      ? 'bg-burgundy text-white border-burgundy'
-                      : 'bg-cream-dark text-burgundy border-gold-light hover:bg-gold/20'
-                  }`}
-                >
-                  <Sparkles className="w-3.5 h-3.5 text-gold shrink-0" />
-                  Concierge
-                </Link>
-                {isAdmin && (
-                  <Link
-                    to="/admin"
-                    className={`inline-flex items-center gap-1 text-xs font-bold uppercase tracking-wider px-2.5 py-1.5 rounded-xl border transition-colors whitespace-nowrap shrink-0 ${
-                      location.pathname === '/admin'
-                        ? 'bg-burgundy text-white border-burgundy'
-                        : 'bg-gold/20 text-burgundy border-gold-light hover:bg-gold/35'
-                    }`}
-                  >
-                    <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
-                    Admin
-                  </Link>
-                )}
               </nav>
+
+              <Link
+                to="/gift-studio"
+                className={`inline-flex items-center justify-center gap-1 w-8 h-8 sm:w-auto sm:h-9 sm:px-2 2xl:px-2.5 rounded-xl border text-[11px] 2xl:text-xs font-bold uppercase tracking-normal 2xl:tracking-wider transition-colors whitespace-nowrap shrink-0 ${
+                  location.pathname === '/gift-studio'
+                    ? 'bg-burgundy text-white border-burgundy'
+                    : 'bg-cream-dark text-burgundy border-gold-light hover:bg-gold/20'
+                }`}
+                aria-label="Gift Concierge"
+                title="Gift Concierge"
+              >
+                <Sparkles className="w-3.5 h-3.5 text-gold shrink-0" />
+                <span className="hidden sm:inline">Concierge</span>
+              </Link>
 
               {isAdmin && (
                 <Link
                   to="/admin"
-                  className={`lg:hidden inline-flex items-center gap-1 px-2 sm:px-2.5 py-1.5 min-h-[36px] rounded-xl border text-[11px] sm:text-xs font-bold transition-colors whitespace-nowrap shrink-0 ${
+                  className={`inline-flex items-center justify-center gap-1 w-8 h-8 sm:w-auto sm:h-9 sm:px-2 2xl:px-2.5 rounded-xl border text-[11px] 2xl:text-xs font-bold uppercase tracking-normal 2xl:tracking-wider transition-colors whitespace-nowrap shrink-0 ${
                     location.pathname === '/admin'
                       ? 'bg-burgundy text-white border-burgundy'
                       : 'bg-gold/20 text-burgundy border-gold-light hover:bg-gold/35'
                   }`}
                   aria-label="Admin Dashboard"
+                  title="Admin Dashboard"
                 >
                   <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
-                  <span>Admin</span>
+                  <span className="hidden sm:inline">Admin</span>
                 </Link>
               )}
 
               {user ? (
                 <Link
                   to="/profile"
-                  className="hidden md:flex items-center gap-2 px-3 py-1.5 bg-cream-dark hover:bg-gold/20 border border-gold-light/80 rounded-xl text-burgundy transition-colors text-xs font-bold"
+                  className="inline-flex items-center gap-1 sm:gap-1.5 h-8 sm:h-9 px-1.5 sm:px-2 2xl:px-2.5 bg-cream-dark hover:bg-gold/20 border border-gold-light/80 rounded-xl text-burgundy transition-colors text-[11px] 2xl:text-xs font-bold shrink-0 whitespace-nowrap"
                   aria-label="My Profile and Loyalty Points"
                 >
-                  <User className="w-4 h-4 text-burgundy shrink-0" />
-                  <span className="hidden xl:inline max-w-[90px] truncate">
+                  <User className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-burgundy shrink-0" />
+                  <span className="hidden 2xl:inline max-w-[76px] truncate">
                     {user.displayName?.split(' ')[0] || 'Profile'}
                   </span>
-                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-gold/30 text-burgundy font-mono font-black text-[11px]">
-                    <Award className="w-3 h-3 text-burgundy" />
+                  <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-gold/30 text-burgundy font-mono font-black text-[10px] sm:text-[11px] tabular-nums">
+                    <Award className="w-3 h-3 text-burgundy shrink-0" />
                     {loyaltyPoints}
                   </span>
                 </Link>
               ) : (
                 <Link
                   to="/login"
-                  className="hidden md:flex items-center gap-1.5 p-2 hover:bg-cream-dark rounded-xl text-stone-700 hover:text-burgundy transition-colors text-xs font-bold"
+                  className="inline-flex items-center justify-center gap-1.5 w-8 h-8 sm:w-auto sm:h-9 sm:px-2 hover:bg-cream-dark rounded-xl text-stone-700 hover:text-burgundy transition-colors text-xs font-bold shrink-0 whitespace-nowrap"
                   aria-label="Account"
+                  title="Account"
                 >
-                  <User className="w-4 h-4 text-burgundy" />
-                  <span className="hidden xl:inline">Account</span>
+                  <User className="w-4 h-4 text-burgundy shrink-0" />
+                  <span className="hidden sm:inline xl:hidden 2xl:inline">Account</span>
                 </Link>
               )}
 
-              <button
-                onClick={() => setMobileSearchOpen(true)}
-                className="md:hidden min-w-[44px] min-h-[44px] flex items-center justify-center hover:bg-cream-dark rounded-xl transition-colors text-burgundy"
-                aria-label="Open search bar"
-              >
-                <Search className="w-5 h-5" />
-              </button>
-
               <Link
                 to="/wishlist"
-                className="min-w-[44px] min-h-[44px] flex items-center justify-center hover:bg-cream-dark rounded-xl transition-colors text-burgundy relative group"
+                className="w-8 h-8 sm:w-9 sm:h-9 flex items-center justify-center hover:bg-cream-dark rounded-xl transition-colors text-burgundy relative group shrink-0"
                 aria-label="Wishlist"
+                title="Wishlist"
               >
-                <Heart className="w-5 h-5 group-hover:fill-current" />
+                <Heart className="w-4 h-4 sm:w-5 sm:h-5 group-hover:fill-current" />
                 {wishlist.length > 0 && (
-                  <span className="absolute top-2 right-2 w-2 h-2 bg-gold rounded-full border border-white" />
+                  <span className="absolute top-1 right-1 sm:top-1.5 sm:right-1.5 w-2 h-2 bg-gold rounded-full border border-white" />
                 )}
               </Link>
 
               <button
+                type="button"
                 onClick={openCart}
-                className="min-w-[44px] min-h-[44px] sm:px-2.5 hover:bg-cream-dark rounded-xl transition-colors relative flex items-center justify-center gap-2.5 text-burgundy group"
+                className="w-9 h-9 sm:w-auto sm:min-w-[44px] sm:h-10 sm:px-2 hover:bg-cream-dark rounded-xl transition-colors relative flex items-center justify-center gap-1.5 sm:gap-2 text-burgundy group shrink-0 cursor-pointer"
                 aria-label={`View Cart with ${totalItems} items`}
               >
                 <div className="relative">
-                  <ShoppingBag className="w-5 h-5 text-burgundy" />
+                  <ShoppingBag className="w-4 h-4 sm:w-5 sm:h-5 text-burgundy" />
                   {totalItems > 0 && (
-                    <span className="absolute -top-2 -right-2.5 min-w-[18px] h-[18px] px-1 bg-gold text-burgundy font-black text-[10px] rounded-full flex items-center justify-center border-2 border-white shadow-xs">
+                    <span className="absolute -top-2 -right-2.5 min-w-[18px] h-[18px] px-1 bg-gold text-burgundy font-black text-[10px] rounded-full flex items-center justify-center border-2 border-white shadow-xs tabular-nums">
                       {totalItems}
                     </span>
                   )}
@@ -481,116 +749,20 @@ export const Header: React.FC = () => {
                   <span className="text-[10px] font-bold uppercase tracking-wider text-stone-500">
                     Cart
                   </span>
-                  <span className="text-xs font-mono font-bold text-burgundy">
+                  <span className="text-[11px] 2xl:text-xs font-mono font-bold text-burgundy tabular-nums">
                     {formatINR(subtotal)}
                   </span>
                 </div>
               </button>
             </div>
+          </div>
 
-            <AnimatePresence>
-              {mobileSearchOpen && (
-                <motion.div
-                  initial={{ opacity: 0, y: -10 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -10 }}
-                  transition={{ duration: 0.2 }}
-                  className="absolute inset-0 bg-white z-50 flex items-center px-2.5 gap-1.5 shadow-md md:hidden"
-                >
-                  <form
-                    onSubmit={handleSearchSubmit}
-                    className="flex-1 flex items-center bg-cream-dark border border-gold-light rounded-xl overflow-hidden px-3 h-11 min-w-0"
-                  >
-                    <Search className="w-4 h-4 text-burgundy shrink-0 mr-2" />
-                    <input
-                      ref={mobileInputRef}
-                      type="text"
-                      value={searchQuery}
-                      onChange={(e) => setSearchQuery(e.target.value)}
-                      placeholder="Search gifts..."
-                      className="w-full h-full bg-transparent text-base font-medium text-stone-900 outline-none placeholder:text-stone-400 min-w-0"
-                    />
-                    {searchQuery && (
-                      <button
-                        type="button"
-                        onClick={() => setSearchQuery('')}
-                        className="p-1.5 text-stone-400 shrink-0"
-                        aria-label="Clear search"
-                      >
-                        <X className="w-4 h-4" />
-                      </button>
-                    )}
-                  </form>
-                  <button
-                    type="button"
-                    onClick={() => handleSearchSubmit()}
-                    className="h-11 px-3.5 bg-burgundy text-white font-bold text-xs rounded-xl flex items-center justify-center shrink-0"
-                  >
-                    Go
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setMobileSearchOpen(false)}
-                    className="min-w-[44px] min-h-[44px] flex items-center justify-center text-stone-500 hover:text-burgundy rounded-xl shrink-0"
-                    aria-label="Close search bar"
-                  >
-                    <X className="w-5 h-5" />
-                  </button>
-
-                  {dropdownOpen && (results.products.length > 0 || results.categories.length > 0) && (
-                    <div className="absolute top-full left-0 right-0 bg-white border-b border-gold-light shadow-2xl p-3 space-y-3 max-h-[70vh] overflow-y-auto">
-                      {results.categories.length > 0 && (
-                        <div className="flex flex-wrap gap-1.5">
-                          {results.categories.map((c) => (
-                            <button
-                              key={c.slug}
-                              type="button"
-                              onClick={() => {
-                                navigate(`/category/${c.slug}`);
-                                setMobileSearchOpen(false);
-                                setDropdownOpen(false);
-                              }}
-                              className="px-3 py-1.5 rounded-lg bg-cream-dark text-xs font-bold text-burgundy border border-gold-light/50"
-                            >
-                              {c.name}
-                            </button>
-                          ))}
-                        </div>
-                      )}
-                      {results.products.length > 0 && (
-                        <div className="space-y-1.5">
-                          {results.products.map((p) => (
-                            <Link
-                              key={p.id}
-                              to={`/product/${p.id}`}
-                              onClick={() => {
-                                setMobileSearchOpen(false);
-                                setDropdownOpen(false);
-                              }}
-                              className="flex items-center gap-3 p-2 rounded-xl hover:bg-cream-dark"
-                            >
-                              <img
-                                src={p.image}
-                                alt={p.name}
-                                className="w-10 h-10 object-cover rounded-lg border border-gold-light/50"
-                              />
-                              <div className="flex-1 min-w-0">
-                                <p className="text-xs font-bold text-stone-900 truncate">
-                                  {p.name}
-                                </p>
-                                <p className="text-[11px] font-mono font-bold text-gold">
-                                  {formatINR(p.price)}
-                                </p>
-                              </div>
-                            </Link>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </motion.div>
-              )}
-            </AnimatePresence>
+          <div className="lg:hidden pb-2.5 pt-0.5 w-full">
+            <SearchBarSlot
+              containerRef={mobileSearchRef}
+              isCompactMobile
+              {...sharedSearchProps}
+            />
           </div>
         </div>
       </header>

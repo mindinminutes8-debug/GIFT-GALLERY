@@ -24,6 +24,7 @@ export interface SupabaseProductRow {
   subcategory_slug?: string | null;
   occasion?: unknown;
   recipient?: unknown;
+  tags?: unknown;
   image?: string | null;
   images?: unknown;
   stock?: number | string | null;
@@ -100,6 +101,7 @@ export function mapSupabaseProduct(row: SupabaseProductRow): Product {
     subcategorySlug: String(row.subcategory_slug || ''),
     occasion: parseJsonStringArray(row.occasion),
     recipient: parseJsonStringArray(row.recipient),
+    tags: parseJsonStringArray(row.tags),
     image: images[0] || '',
     images,
     additionalImages: images.slice(1),

@@ -27,6 +27,7 @@ export interface Product {
   subcategorySlug?: string;
   occasion?: string[];
   recipient?: string[];
+  tags?: string[];
   image: string;
   images: string[];
   additionalImages?: string[];

@@ -60,14 +60,14 @@ export default function App() {
               <CartProvider>
                 <DynamicSeoHead />
                 <ScrollToTopOnNavigate />
-                <div className="min-h-screen flex flex-col bg-cream text-text-main font-sans selection:bg-burgundy selection:text-white overflow-x-clip">
+                <div className="min-h-screen w-full max-w-full flex flex-col bg-cream text-text-main font-sans selection:bg-burgundy selection:text-white overflow-x-clip">
                   <Header />
                   <CategoryStrip />
                   <SidebarDrawer />
                   <CartDrawer />
                   <ToastContainer />
 
-                  <main className="flex-1 w-full">
+                  <main className="flex-1 w-full max-w-full">
                     <Routes>
                       <Route path="/" element={<HomePage />} />
                       <Route path="/shop" element={<ShopPage />} />
