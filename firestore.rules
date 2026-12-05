@@ -1,0 +1,451 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Default Deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function incoming() { return request.resource.data; }
+    function existing() { return resource.data; }
+    function isSignedIn() { return request.auth != null; }
+    function isOwner(userId) { return isSignedIn() && request.auth.uid == userId; }
+    function isValidId(id) { return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$'); }
+
+    function isAdmin() {
+      return isSignedIn() &&
+        request.auth.token.email_verified == true &&
+        ('email' in request.auth.token) &&
+        request.auth.token.email.lower() in [
+          'mindinminutes8@gmail.com',
+          'narpatrock13@gmail.com'
+        ];
+    }
+
+    function isValidUserCreate(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'role']) &&
+        data.keys().hasOnly(['uid', 'email', 'name', 'role', 'wishlist', 'recentSearches', 'loyaltyPoints', 'lifetimePointsEarned', 'createdAt', 'updatedAt']) &&
+        data.uid == userId &&
+        data.email is string && data.email.size() <= 256 &&
+        (!('name' in data) || (data.name is string && data.name.size() <= 120)) &&
+        (data.role == 'user' || isAdmin()) &&
+        (!('wishlist' in data) || (
+          data.wishlist is list &&
+          data.wishlist.size() <= 100 &&
+          (data.wishlist.size() == 0 || (data.wishlist[0] is string && data.wishlist[0].size() <= 128))
+        )) &&
+        (!('recentSearches' in data) || (
+          data.recentSearches is list &&
+          data.recentSearches.size() <= 10 &&
+          (data.recentSearches.size() == 0 || (data.recentSearches[0] is string && data.recentSearches[0].size() <= 100))
+        )) &&
+        (!('loyaltyPoints' in data) || data.loyaltyPoints == 0 || isAdmin()) &&
+        (!('lifetimePointsEarned' in data) || data.lifetimePointsEarned == 0 || isAdmin());
+    }
+
+    function isValidUserSelfUpdate(data, oldData) {
+      return data.uid == oldData.uid &&
+        (!('name' in data) || (data.name is string && data.name.size() <= 120)) &&
+        (!('wishlist' in data) || (
+          data.wishlist is list &&
+          data.wishlist.size() <= 100 &&
+          (data.wishlist.size() == 0 || (data.wishlist[0] is string && data.wishlist[0].size() <= 128))
+        )) &&
+        (!('recentSearches' in data) || (
+          data.recentSearches is list &&
+          data.recentSearches.size() <= 10 &&
+          (data.recentSearches.size() == 0 || (data.recentSearches[0] is string && data.recentSearches[0].size() <= 100))
+        )) &&
+        (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 64)) &&
+        (
+          // Normal profile / wishlist / search update: cannot touch loyalty or role fields
+          (
+            data.role == oldData.role &&
+            data.diff(oldData).affectedKeys().hasOnly(['name', 'wishlist', 'recentSearches', 'updatedAt'])
+          ) ||
+          // Allow downgrading a stale admin role doc to standard user role
+          (
+            data.diff(oldData).affectedKeys().hasOnly(['role', 'updatedAt']) &&
+            data.role == 'user'
+          ) ||
+          // Loyalty point deduction ONLY (during checkout redemption transaction)
+          (
+            data.role == oldData.role &&
+            data.diff(oldData).affectedKeys().hasOnly(['loyaltyPoints', 'lifetimePointsEarned', 'updatedAt']) &&
+            data.loyaltyPoints is int &&
+            data.loyaltyPoints >= 0 &&
+            data.loyaltyPoints < oldData.loyaltyPoints &&
+            (!('lifetimePointsEarned' in oldData)
+              ? data.lifetimePointsEarned == 0
+              : data.lifetimePointsEarned == oldData.lifetimePointsEarned)
+          )
+        );
+    }
+
+    function isValidLoyaltyTxCreate(data, userId) {
+      return data.keys().hasAll(['userId', 'type', 'points', 'description', 'createdAt']) &&
+        data.keys().hasOnly(['userId', 'type', 'points', 'description', 'orderId', 'createdAt']) &&
+        data.userId == userId &&
+        data.points is int && data.points > 0 && data.points <= 100000 &&
+        data.description is string && data.description.size() > 0 && data.description.size() <= 200 &&
+        data.createdAt is string && data.createdAt.size() <= 64 &&
+        (
+          (isAdmin() &&
+            data.type in ['earned', 'redeemed', 'bonus'] &&
+            (!('orderId' in data) || (data.orderId is string && data.orderId.size() <= 128))
+          ) ||
+          (isOwner(userId) &&
+            data.type == 'redeemed' &&
+            data.points >= 10 &&
+            ('orderId' in data) &&
+            isValidId(data.orderId) &&
+            existsAfter(/databases/$(database)/documents/orders/$(data.orderId))
+          )
+        );
+    }
+
+    function isValidProduct(data) {
+      return data.keys().hasAll(['name', 'sku', 'skuNormalized', 'description', 'price', 'categorySlug', 'image', 'stock', 'status']) &&
+        data.keys().hasOnly([
+          'name', 'sku', 'skuNormalized', 'description', 'price', 'oldPrice', 'discount',
+          'category', 'categorySlug', 'subcategorySlug', 'occasion', 'recipient',
+          'image', 'images', 'additionalImages', 'isBestseller', 'isFeatured', 'isPersonalized',
+          'rating', 'reviewCount', 'stock', 'specifications', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.name is string && data.name.size() >= 3 && data.name.size() <= 150 &&
+        data.sku is string && data.sku.size() >= 2 && data.sku.size() <= 64 &&
+        data.skuNormalized is string && data.skuNormalized.size() >= 2 && data.skuNormalized.size() <= 64 &&
+        data.description is string && data.description.size() >= 10 && data.description.size() <= 3000 &&
+        data.price is number && data.price >= 1 && data.price <= 10000000 &&
+        (!('oldPrice' in data) || (data.oldPrice is number && data.oldPrice >= data.price && data.oldPrice <= 10000000)) &&
+        (!('discount' in data) || (data.discount is number && data.discount >= 0 && data.discount <= 99)) &&
+        data.categorySlug is string && data.categorySlug.size() >= 1 && data.categorySlug.size() <= 80 &&
+        (!('category' in data) || (data.category is string && data.category.size() <= 120)) &&
+        (!('subcategorySlug' in data) || (data.subcategorySlug is string && data.subcategorySlug.size() <= 80)) &&
+        data.image is string && data.image.size() >= 5 && data.image.size() <= 2048 &&
+        (!('images' in data) || (data.images is list && data.images.size() >= 1 && data.images.size() <= 10 && data.images[0] is string && data.images[0].size() <= 2048)) &&
+        (!('additionalImages' in data) || (data.additionalImages is list && data.additionalImages.size() <= 10)) &&
+        data.stock is number && data.stock >= 0 && data.stock <= 1000000 &&
+        data.status in ['active', 'inactive'] &&
+        (!('isFeatured' in data) || data.isFeatured is bool) &&
+        (!('isBestseller' in data) || data.isBestseller is bool) &&
+        (!('isPersonalized' in data) || data.isPersonalized is bool) &&
+        (!('rating' in data) || (data.rating is number && data.rating >= 0 && data.rating <= 5)) &&
+        (!('reviewCount' in data) || (data.reviewCount is number && data.reviewCount >= 0 && data.reviewCount <= 1000000));
+    }
+
+    function isValidProductMedia(data) {
+      return data.keys().hasAll(['id', 'dataUrl', 'mimeType', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'dataUrl', 'mimeType', 'fileName', 'skuFolder', 'uploadedBy', 'createdAt']) &&
+        data.id is string && data.id.size() >= 3 && data.id.size() <= 128 &&
+        data.dataUrl is string && data.dataUrl.size() >= 20 && data.dataUrl.size() <= 900000 &&
+        data.dataUrl.matches('^data:image/(jpeg|jpg|png|webp|gif);base64,[A-Za-z0-9+/=]+$') &&
+        data.mimeType in ['image/jpeg', 'image/png', 'image/webp', 'image/gif'] &&
+        (!('fileName' in data) || (data.fileName is string && data.fileName.size() <= 200)) &&
+        (!('skuFolder' in data) || (data.skuFolder is string && data.skuFolder.size() <= 100)) &&
+        (!('uploadedBy' in data) || (data.uploadedBy is string && data.uploadedBy.size() <= 128)) &&
+        data.createdAt is string && data.createdAt.size() <= 64;
+    }
+
+    function isValidPaymentProof(data) {
+      return isSignedIn() &&
+        data.keys().hasAll(['id', 'dataUrl', 'mimeType', 'uploadedBy', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'dataUrl', 'mimeType', 'fileName', 'uploadedBy', 'createdAt']) &&
+        data.id is string && data.id.matches('^proof_[0-9]+_[a-z0-9]+$') &&
+        data.dataUrl is string && data.dataUrl.size() >= 25 && data.dataUrl.size() <= 900000 &&
+        data.dataUrl.matches('^data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$') &&
+        data.mimeType in ['image/jpeg', 'image/png', 'image/webp'] &&
+        (!('fileName' in data) || (data.fileName is string && data.fileName.size() <= 200)) &&
+        data.uploadedBy is string && data.uploadedBy == request.auth.uid &&
+        data.createdAt is string && data.createdAt.size() <= 64;
+    }
+
+    function isValidUpiFormat(val) {
+      return val is string &&
+        val.size() <= 128 &&
+        val.matches('^[a-zA-Z0-9._-]{2,64}@[a-zA-Z0-9]{2,32}$');
+    }
+
+    function isValidPaymentSettings(data) {
+      return data.keys().hasAll([
+          'payeeName', 'upiId', 'secondaryUpiId', 'accountHolder', 'accountNumber', 'ifscCode', 'bankName',
+          'instructions', 'uploadedQrUrl', 'enableUpi', 'enableBankTransfer', 'enableStripe'
+        ]) &&
+        data.keys().hasOnly([
+          'payeeName', 'upiId', 'secondaryUpiId', 'secondaryPayeeName', 'accountHolder', 'accountNumber', 'ifscCode', 'bankName',
+          'instructions', 'uploadedQrUrl', 'uploadedQrPath',
+          'enableUpi', 'enableBankTransfer', 'enableStripe', 'updatedAt', 'updatedBy'
+        ]) &&
+        data.payeeName is string && data.payeeName.size() >= 2 && data.payeeName.size() <= 120 &&
+        data.upiId is string && data.upiId.size() <= 128 &&
+        (data.upiId == '' || isValidUpiFormat(data.upiId)) &&
+        data.secondaryUpiId is string && data.secondaryUpiId.size() <= 128 &&
+        (
+          data.secondaryUpiId == '' ||
+          (
+            isValidUpiFormat(data.upiId) &&
+            isValidUpiFormat(data.secondaryUpiId) &&
+            data.secondaryUpiId.lower() != data.upiId.lower()
+          )
+        ) &&
+        (
+          !('secondaryPayeeName' in data) ||
+          (
+            data.secondaryPayeeName is string &&
+            data.secondaryPayeeName.size() <= 120 &&
+            (data.secondaryPayeeName == '' || data.secondaryPayeeName.size() >= 2)
+          )
+        ) &&
+        data.accountHolder is string && data.accountHolder.size() <= 120 &&
+        data.accountNumber is string && data.accountNumber.size() <= 24 &&
+        (data.accountNumber == '' || (data.accountNumber.matches('^[a-zA-Z0-9]{6,24}$') && !data.accountNumber.matches('^0+$'))) &&
+        data.ifscCode is string && data.ifscCode.size() <= 11 &&
+        (data.ifscCode == '' || data.ifscCode.matches('^[A-Z]{4}0[A-Z0-9]{6}$')) &&
+        data.bankName is string && data.bankName.size() <= 120 &&
+        data.instructions is string && data.instructions.size() <= 1000 &&
+        data.uploadedQrUrl == '' &&
+        (!('uploadedQrPath' in data) || data.uploadedQrPath == '') &&
+        data.enableUpi is bool &&
+        data.enableBankTransfer is bool &&
+        data.enableStripe is bool &&
+        (data.enableUpi || data.enableBankTransfer || data.enableStripe) &&
+        (!data.enableUpi || isValidUpiFormat(data.upiId)) &&
+        (
+          !data.enableBankTransfer ||
+          (
+            data.accountHolder.size() >= 2 &&
+            data.bankName.size() >= 2 &&
+            data.accountNumber.matches('^[a-zA-Z0-9]{6,24}$') &&
+            !data.accountNumber.matches('^0+$') &&
+            data.ifscCode.matches('^[A-Z]{4}0[A-Z0-9]{6}$')
+          )
+        ) &&
+        (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 64)) &&
+        (!('updatedBy' in data) || (data.updatedBy is string && data.updatedBy.size() <= 256));
+    }
+
+    function isValidSeoSettings(data) {
+      return data.keys().hasAll([
+          'siteName', 'siteTitle', 'metaDescription', 'keywords',
+          'ogTitle', 'ogDescription', 'ogImage', 'twitterCard', 'canonicalBaseUrl', 'robots'
+        ]) &&
+        data.keys().hasOnly([
+          'siteName', 'siteTitle', 'metaDescription', 'keywords',
+          'ogTitle', 'ogDescription', 'ogImage', 'twitterCard', 'canonicalBaseUrl', 'robots',
+          'updatedAt', 'updatedBy'
+        ]) &&
+        data.siteName is string && data.siteName.size() >= 2 && data.siteName.size() <= 80 &&
+        data.siteTitle is string && data.siteTitle.size() >= 10 && data.siteTitle.size() <= 140 &&
+        data.metaDescription is string && data.metaDescription.size() >= 30 && data.metaDescription.size() <= 320 &&
+        data.keywords is string && data.keywords.size() <= 500 &&
+        data.ogTitle is string && data.ogTitle.size() <= 140 &&
+        data.ogDescription is string && data.ogDescription.size() <= 320 &&
+        data.ogImage is string && data.ogImage.size() <= 2048 &&
+        (data.ogImage == '' || data.ogImage.matches('^(/assets/|/api/media/|https?://).*')) &&
+        data.twitterCard in ['summary_large_image', 'summary'] &&
+        data.canonicalBaseUrl is string && data.canonicalBaseUrl.size() <= 300 &&
+        (data.canonicalBaseUrl == '' || data.canonicalBaseUrl.matches('^https?://.*')) &&
+        data.robots in ['index, follow', 'noindex, nofollow'] &&
+        (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 64)) &&
+        (!('updatedBy' in data) || (data.updatedBy is string && data.updatedBy.size() <= 256));
+    }
+
+    function isValidShippingSettings(data) {
+      return data.keys().hasAll([
+          'pricingMode', 'freeShippingThreshold', 'flatShippingFee',
+          'zone1Fee', 'zone2Fee', 'zone3Fee'
+        ]) &&
+        data.keys().hasOnly([
+          'pricingMode', 'freeShippingThreshold', 'flatShippingFee',
+          'zone1Fee', 'zone2Fee', 'zone3Fee',
+          'zone1Timeline', 'zone2Timeline', 'zone3Timeline',
+          'updatedAt', 'updatedBy'
+        ]) &&
+        data.pricingMode in ['zone', 'flat'] &&
+        data.freeShippingThreshold == 0 &&
+        data.flatShippingFee == 0 &&
+        data.zone1Fee == 0 &&
+        data.zone2Fee == 0 &&
+        data.zone3Fee == 0 &&
+        (!('zone1Timeline' in data) || (data.zone1Timeline is string && data.zone1Timeline.size() <= 80)) &&
+        (!('zone2Timeline' in data) || (data.zone2Timeline is string && data.zone2Timeline.size() <= 80)) &&
+        (!('zone3Timeline' in data) || (data.zone3Timeline is string && data.zone3Timeline.size() <= 80)) &&
+        (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 64)) &&
+        (!('updatedBy' in data) || (data.updatedBy is string && data.updatedBy.size() <= 256));
+    }
+
+    function isValidShippingAddress(shipping) {
+      return shipping is map &&
+        shipping.keys().hasAll(['fullName', 'address', 'city', 'zipCode', 'phone', 'email']) &&
+        shipping.keys().hasOnly(['fullName', 'address', 'city', 'zipCode', 'phone', 'email']) &&
+        shipping.fullName is string && shipping.fullName.size() >= 2 && shipping.fullName.size() <= 120 &&
+        shipping.address is string && shipping.address.size() >= 3 && shipping.address.size() <= 300 &&
+        shipping.city is string && shipping.city.size() >= 2 && shipping.city.size() <= 100 &&
+        shipping.zipCode is string && shipping.zipCode.matches('^[0-9]{6}$') &&
+        shipping.phone is string && shipping.phone.size() >= 10 && shipping.phone.size() <= 20 &&
+        shipping.email is string && shipping.email.size() >= 3 && shipping.email.size() <= 256;
+    }
+
+    function isValidOrderCreate(data) {
+      return isSignedIn() &&
+        data.keys().hasAll(['userId', 'userEmail', 'items', 'subtotal', 'shipping', 'paymentMethod', 'status', 'loyaltyProcessed']) &&
+        data.keys().hasOnly([
+          'userId', 'userEmail', 'items', 'subtotal', 'originalSubtotal', 'shippingCharge',
+          'distanceZone', 'distanceZoneLabel', 'deliveryTimeline',
+          'pointsRedeemed', 'pointsDiscount', 'occasionDiscount', 'occasionOfferId', 'pointsEarned',
+          'loyaltyProcessed', 'shipping', 'paymentMethod', 'paidTo', 'paymentStatus', 'stripeSessionId',
+          'utrNumber', 'paymentScreenshotUrl', 'paymentScreenshotId', 'orderNotes',
+          'status', 'createdAt', 'updatedAt', 'deliveryDate'
+        ]) &&
+        data.userId is string && data.userId == request.auth.uid &&
+        data.userEmail is string && data.userEmail.size() >= 3 && data.userEmail.size() <= 256 &&
+        data.loyaltyProcessed == false &&
+        isValidShippingAddress(data.shipping) &&
+        data.items is list && data.items.size() >= 1 && data.items.size() <= 50 &&
+        data.items[0] is map &&
+        data.items[0].id is string && data.items[0].id.size() >= 1 && data.items[0].id.size() <= 128 &&
+        data.items[0].price is number && data.items[0].price >= 1 && data.items[0].price <= 10000000 &&
+        data.items[0].quantity is int && data.items[0].quantity >= 1 && data.items[0].quantity <= 100 &&
+        (!('shippingCharge' in data) || data.shippingCharge == 0) &&
+        (!('distanceZone' in data) || (data.distanceZone in ['zone_1', 'zone_2', 'zone_3'])) &&
+        (!('distanceZoneLabel' in data) || (data.distanceZoneLabel is string && data.distanceZoneLabel.size() <= 120)) &&
+        (!('deliveryTimeline' in data) || (data.deliveryTimeline is string && data.deliveryTimeline.size() <= 120)) &&
+        (!('pointsRedeemed' in data) || (data.pointsRedeemed is int && data.pointsRedeemed >= 0 && data.pointsRedeemed <= 100000)) &&
+        (!('pointsDiscount' in data) || (data.pointsDiscount is int && data.pointsDiscount >= 0 && data.pointsDiscount <= 100000)) &&
+        (!('occasionDiscount' in data) || (data.occasionDiscount is number && data.occasionDiscount >= 0 && data.occasionDiscount <= 1000000)) &&
+        (!('occasionOfferId' in data) || (data.occasionOfferId is string && data.occasionOfferId.size() <= 128)) &&
+        (!('pointsEarned' in data) || (data.pointsEarned is int && data.pointsEarned >= 0 && data.pointsEarned <= 100000)) &&
+        (
+          !('pointsRedeemed' in data) ||
+          data.pointsRedeemed == 0 ||
+          (
+            data.pointsRedeemed >= 10 &&
+            ('pointsDiscount' in data) &&
+            data.pointsDiscount == data.pointsRedeemed &&
+            get(/databases/$(database)/documents/users/$(request.auth.uid)).data.loyaltyPoints >= data.pointsRedeemed &&
+            getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.loyaltyPoints ==
+              get(/databases/$(database)/documents/users/$(request.auth.uid)).data.loyaltyPoints - data.pointsRedeemed
+          )
+        ) &&
+        data.paymentMethod in ['UPI', 'BANK_TRANSFER', 'STRIPE'] &&
+        (
+          (
+            data.paymentMethod == 'UPI' &&
+            data.paymentStatus == 'pending_verification' &&
+            ('utrNumber' in data) &&
+            data.utrNumber is string &&
+            data.utrNumber.matches('^[a-zA-Z0-9._-]{6,40}$') &&
+            ('paidTo' in data) &&
+            data.paidTo in ['primary', 'alternate']
+          ) ||
+          (
+            data.paymentMethod == 'BANK_TRANSFER' &&
+            data.paymentStatus == 'pending_verification' &&
+            ('utrNumber' in data) &&
+            data.utrNumber is string &&
+            data.utrNumber.matches('^[a-zA-Z0-9._-]{6,40}$') &&
+            !('paidTo' in data)
+          ) ||
+          (
+            data.paymentMethod == 'STRIPE' &&
+            (!('paymentStatus' in data) || data.paymentStatus == 'pending') &&
+            !('paidTo' in data)
+          )
+        ) &&
+        (!('paymentScreenshotUrl' in data) ||
+          data.paymentScreenshotUrl == '' ||
+          (
+            data.paymentScreenshotUrl is string &&
+            data.paymentScreenshotUrl.size() <= 2048 &&
+            (
+              data.paymentScreenshotUrl.matches('^proof:proof_[0-9]+_[a-z0-9]+$') ||
+              data.paymentScreenshotUrl.matches('^https://firebasestorage\\.googleapis\\.com/.*$')
+            )
+          )
+        ) &&
+        (!('paymentScreenshotId' in data) || (data.paymentScreenshotId is string && data.paymentScreenshotId.size() <= 128)) &&
+        data.subtotal is number && data.subtotal >= 0 && data.subtotal <= 10000000 &&
+        (!('originalSubtotal' in data) || (data.originalSubtotal is number && data.originalSubtotal >= data.subtotal && data.originalSubtotal <= 10000000)) &&
+        data.status == 'pending' &&
+        (!('orderNotes' in data) || (data.orderNotes is string && data.orderNotes.size() <= 500));
+    }
+
+    function isValidAdminOrderUpdate(data, oldData) {
+      return data.diff(oldData).affectedKeys().hasOnly(['status', 'paymentStatus', 'adminPaymentNote', 'loyaltyProcessed', 'updatedAt']) &&
+        data.status in ['pending', 'confirmed', 'shipped', 'delivered', 'cancelled'] &&
+        (!('paymentStatus' in data) || data.paymentStatus in ['pending', 'pending_verification', 'paid', 'rejected', 'failed']) &&
+        (!('adminPaymentNote' in data) || (data.adminPaymentNote is string && data.adminPaymentNote.size() <= 500)) &&
+        (!('loyaltyProcessed' in data) || data.loyaltyProcessed is bool);
+    }
+
+    // Test connection check
+    match /test/{docId} {
+      allow read: if true;
+    }
+
+    // Admins list locked (only fixed verified emails in isAdmin() are authorized)
+    match /admins/{adminEmail} {
+      allow read, write: if false;
+    }
+
+    // Products: Public read for active products, Admin-only writes
+    match /products/{productId} {
+      allow get: if isAdmin() || existing().status == 'active';
+      allow list: if isAdmin() || resource.data.status == 'active';
+      allow create, update: if isValidId(productId) && isAdmin() && isValidProduct(incoming());
+      allow delete: if isValidId(productId) && isAdmin();
+    }
+
+    // Product & QR Media: Public read, Admin-only write
+    match /productMedia/{mediaId} {
+      allow read: if true;
+      allow create, update: if isValidId(mediaId) && isAdmin() && isValidProductMedia(incoming());
+      allow delete: if isValidId(mediaId) && isAdmin();
+    }
+
+    // Customer Payment Verification Screenshots: Owner/Admin read only
+    match /paymentProofs/{proofId} {
+      allow read: if isAdmin() || (isSignedIn() && resource.data.uploadedBy == request.auth.uid);
+      allow create: if isValidId(proofId) && isValidPaymentProof(incoming());
+      allow update, delete: if isAdmin();
+    }
+
+    // Categories: Public read, Admin-only write
+    match /categories/{categoryId} {
+      allow read: if true;
+      allow write: if isValidId(categoryId) && isAdmin();
+    }
+
+    // Users: Owner or Admin read/write
+    match /users/{userId} {
+      allow read: if isOwner(userId) || isAdmin();
+      allow create: if isValidId(userId) && isOwner(userId) && isValidUserCreate(incoming(), userId);
+      allow update: if isValidId(userId) && (isAdmin() || (isOwner(userId) && isValidUserSelfUpdate(incoming(), existing())));
+      allow delete: if isAdmin();
+
+      match /loyaltyTransactions/{txId} {
+        allow read: if isOwner(userId) || isAdmin();
+        allow create: if isValidId(userId) && isValidId(txId) && isValidLoyaltyTxCreate(incoming(), userId);
+        allow update, delete: if isAdmin();
+      }
+    }
+
+    // Storefront Settings (settings/payment, settings/seo, settings/shipping): Public read, Admin-only validated write
+    match /settings/{settingId} {
+      allow read: if true;
+      allow create, update: if isValidId(settingId) && isAdmin() &&
+        (settingId != 'payment' || isValidPaymentSettings(incoming())) &&
+        (settingId != 'seo' || isValidSeoSettings(incoming())) &&
+        (settingId != 'shipping' || isValidShippingSettings(incoming()));
+      allow delete: if isValidId(settingId) && isAdmin();
+    }
+
+    // Orders: Signed-in owners can create and read ONLY their own; ONLY admins can update status/paymentStatus/loyaltyProcessed
+    match /orders/{orderId} {
+      allow get, list: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow create: if isValidId(orderId) && isValidOrderCreate(incoming());
+      allow update: if isValidId(orderId) && isAdmin() && isValidAdminOrderUpdate(incoming(), existing());
+      allow delete: if isAdmin();
+    }
+  }
+}

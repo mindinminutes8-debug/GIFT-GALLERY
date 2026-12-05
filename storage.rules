@@ -1,0 +1,49 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    function isStorageAdmin() {
+      return request.auth != null &&
+        request.auth.token.email_verified == true &&
+        request.auth.token.email.lower() in [
+          'mindinminutes8@gmail.com',
+          'narpatrock13@gmail.com'
+        ];
+    }
+
+    // Payment QR Code: Public read, Admin-only write (PNG/JPG, max 2 MB)
+    match /settings/payment-qr/{fileName} {
+      allow read: if true;
+      allow create, update: if isStorageAdmin() &&
+        request.resource != null &&
+        request.resource.size <= 2 * 1024 * 1024 &&
+        request.resource.contentType.matches('image/(png|jpeg)');
+      allow delete: if isStorageAdmin();
+    }
+
+    // Product Gallery Media: Public read, Admin-only write (max 10 MB)
+    match /products/{allPaths=**} {
+      allow read: if true;
+      allow create, update: if isStorageAdmin() &&
+        request.resource != null &&
+        request.resource.size <= 10 * 1024 * 1024 &&
+        request.resource.contentType.matches('image/.*');
+      allow delete: if isStorageAdmin();
+    }
+
+    // Customer Payment Screenshots: Owner or Admin read, authenticated owner create (max 5 MB)
+    match /payment-proofs/{userId}/{fileName} {
+      allow read: if request.auth != null && (request.auth.uid == userId || isStorageAdmin());
+      allow create, update: if request.auth != null &&
+        request.auth.uid == userId &&
+        request.resource != null &&
+        request.resource.size <= 5 * 1024 * 1024 &&
+        request.resource.contentType.matches('image/(png|jpeg|webp)');
+      allow delete: if isStorageAdmin();
+    }
+
+    // Default Deny
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

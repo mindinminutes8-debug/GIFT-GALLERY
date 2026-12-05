@@ -1,0 +1,170 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Default Deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Global Helpers
+    function incoming() { return request.resource.data; }
+    function existing() { return resource.data; }
+    function isSignedIn() { return request.auth != null; }
+    function isOwner(userId) { return isSignedIn() && request.auth.uid == userId; }
+    function isValidId(id) { return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$'); }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        (request.auth.token.email_verified == true &&
+         request.auth.token.email.lower() in [
+           'maheshsarmalkar71627@gmail.com',
+           'mindinminutes8@gmail.com',
+           'maheshsarmalkar1997@gmail.com'
+         ]) ||
+        (exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin')
+      );
+    }
+
+    function isValidUserCreate(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'role']) &&
+        data.keys().hasOnly(['uid', 'email', 'name', 'role', 'wishlist', 'recentSearches', 'loyaltyPoints', 'lifetimePointsEarned', 'createdAt', 'updatedAt']) &&
+        data.uid == userId &&
+        data.email is string && data.email.size() <= 256 &&
+        (!('name' in data) || (data.name is string && data.name.size() <= 120)) &&
+        (data.role == 'user' || isAdmin()) &&
+        (!('loyaltyPoints' in data) || (data.loyaltyPoints is number && data.loyaltyPoints == 0)) &&
+        (!('lifetimePointsEarned' in data) || (data.lifetimePointsEarned is number && data.lifetimePointsEarned == 0));
+    }
+
+    function isValidUserSelfUpdate(data, oldData) {
+      return data.diff(oldData).affectedKeys().hasOnly(['name', 'wishlist', 'recentSearches', 'loyaltyPoints', 'lifetimePointsEarned', 'updatedAt']) &&
+        data.uid == oldData.uid &&
+        data.role == oldData.role &&
+        (!('name' in data) || (data.name is string && data.name.size() <= 120)) &&
+        (!('loyaltyPoints' in data) || (data.loyaltyPoints is number && data.loyaltyPoints >= 0 && data.loyaltyPoints <= 1000000)) &&
+        (!('lifetimePointsEarned' in data) || (data.lifetimePointsEarned is number && data.lifetimePointsEarned >= 0 && data.lifetimePointsEarned <= 10000000));
+    }
+
+    function isValidLoyaltyTx(data, userId) {
+      return data.keys().hasAll(['userId', 'type', 'points', 'description', 'createdAt']) &&
+        data.keys().hasOnly(['userId', 'type', 'points', 'description', 'orderId', 'createdAt']) &&
+        data.userId == userId &&
+        data.type in ['earned', 'redeemed', 'bonus'] &&
+        data.points is number && data.points > 0 && data.points <= 100000 &&
+        data.description is string && data.description.size() > 0 && data.description.size() <= 200 &&
+        (!('orderId' in data) || (data.orderId is string && data.orderId.size() <= 128)) &&
+        data.createdAt is string && data.createdAt.size() <= 64;
+    }
+
+    function isValidProduct(data) {
+      return data.keys().hasAll(['name', 'sku', 'skuNormalized', 'description', 'price', 'categorySlug', 'image', 'stock', 'status']) &&
+        data.keys().hasOnly([
+          'name', 'sku', 'skuNormalized', 'description', 'price', 'oldPrice', 'discount',
+          'category', 'categorySlug', 'subcategorySlug', 'occasion', 'recipient',
+          'image', 'images', 'additionalImages', 'isBestseller', 'isFeatured', 'isPersonalized',
+          'rating', 'reviewCount', 'stock', 'specifications', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.name is string && data.name.size() >= 3 && data.name.size() <= 150 &&
+        data.sku is string && data.sku.size() >= 2 && data.sku.size() <= 64 &&
+        data.skuNormalized is string && data.skuNormalized.size() >= 2 && data.skuNormalized.size() <= 64 &&
+        data.description is string && data.description.size() >= 10 && data.description.size() <= 3000 &&
+        data.price is number && data.price >= 1 && data.price <= 10000000 &&
+        (!('oldPrice' in data) || (data.oldPrice is number && data.oldPrice >= data.price && data.oldPrice <= 10000000)) &&
+        (!('discount' in data) || (data.discount is number && data.discount >= 0 && data.discount <= 99)) &&
+        data.categorySlug is string && data.categorySlug.size() >= 1 && data.categorySlug.size() <= 80 &&
+        (!('category' in data) || (data.category is string && data.category.size() <= 120)) &&
+        (!('subcategorySlug' in data) || (data.subcategorySlug is string && data.subcategorySlug.size() <= 80)) &&
+        data.image is string && data.image.size() >= 5 && data.image.size() <= 2048 &&
+        (!('images' in data) || (data.images is list && data.images.size() >= 1 && data.images.size() <= 10)) &&
+        (!('additionalImages' in data) || (data.additionalImages is list && data.additionalImages.size() <= 10)) &&
+        data.stock is number && data.stock >= 0 && data.stock <= 1000000 &&
+        data.status in ['active', 'inactive'] &&
+        (!('isFeatured' in data) || data.isFeatured is bool) &&
+        (!('isBestseller' in data) || data.isBestseller is bool) &&
+        (!('isPersonalized' in data) || data.isPersonalized is bool) &&
+        (!('rating' in data) || (data.rating is number && data.rating >= 0 && data.rating <= 5)) &&
+        (!('reviewCount' in data) || (data.reviewCount is number && data.reviewCount >= 0 && data.reviewCount <= 1000000));
+    }
+
+    function isValidProductMedia(data) {
+      return data.keys().hasAll(['id', 'dataUrl', 'mimeType', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'dataUrl', 'mimeType', 'fileName', 'skuFolder', 'uploadedBy', 'createdAt']) &&
+        data.id is string && data.id.size() >= 3 && data.id.size() <= 128 &&
+        data.dataUrl is string && data.dataUrl.size() >= 20 && data.dataUrl.size() <= 900000 &&
+        data.mimeType in ['image/jpeg', 'image/png', 'image/webp', 'image/gif'] &&
+        (!('fileName' in data) || (data.fileName is string && data.fileName.size() <= 200)) &&
+        (!('skuFolder' in data) || (data.skuFolder is string && data.skuFolder.size() <= 100)) &&
+        (!('uploadedBy' in data) || (data.uploadedBy is string && data.uploadedBy.size() <= 128)) &&
+        data.createdAt is string && data.createdAt.size() <= 64;
+    }
+
+    // Test connection check
+    match /test/{docId} {
+      allow read: if true;
+    }
+
+    // Products: Customers can only read active products, only Admin can create/update/delete with strict validation
+    match /products/{productId} {
+      allow get: if isAdmin() || existing().status == 'active';
+      allow list: if isAdmin() || resource.data.status == 'active';
+      allow create, update: if isValidId(productId) && isAdmin() && isValidProduct(incoming());
+      allow delete: if isValidId(productId) && isAdmin();
+    }
+
+    // Product Media: Public read for storefront images, Admin-only write
+    match /productMedia/{mediaId} {
+      allow read: if true;
+      allow create, update: if isValidId(mediaId) && isAdmin() && isValidProductMedia(incoming());
+      allow delete: if isValidId(mediaId) && isAdmin();
+    }
+
+    // Categories: Anyone can read, only Admin can write
+    match /categories/{categoryId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    // Users: Owners can read/create/update allowed fields, Admin can manage all
+    match /users/{userId} {
+      allow read: if isOwner(userId) || isAdmin();
+      allow create: if isValidId(userId) && isOwner(userId) && isValidUserCreate(incoming(), userId);
+      allow update: if isValidId(userId) && (isAdmin() || (isOwner(userId) && isValidUserSelfUpdate(incoming(), existing())));
+      allow delete: if isAdmin();
+
+      // Loyalty Transactions Subcollection
+      match /loyaltyTransactions/{txId} {
+        allow read: if isOwner(userId) || isAdmin();
+        allow create: if isValidId(userId) && isValidId(txId) && (isOwner(userId) || isAdmin()) && isValidLoyaltyTx(incoming(), userId);
+        allow update, delete: if isAdmin();
+      }
+    }
+
+    function isValidOrderCreate(data) {
+      return data.keys().hasAll(['userId', 'userEmail', 'items', 'subtotal', 'shippingCharge', 'distanceZone', 'codFee', 'shipping', 'paymentMethod', 'status']) &&
+        data.items is list && data.items.size() >= 1 && data.items.size() <= 100 &&
+        data.shippingCharge is number && data.shippingCharge in [50, 70, 90] &&
+        data.distanceZone in ['zone_1', 'zone_2', 'zone_3'] &&
+        data.codFee is number && data.codFee == 0 &&
+        data.paymentMethod in ['COD', 'UPI', 'STRIPE'] &&
+        data.subtotal is number && data.subtotal >= 0 &&
+        data.status in ['pending', 'confirmed'];
+    }
+
+    // Storefront Settings (shippingZones): Public read for quote preview, Admin-only write
+    match /settings/{settingId} {
+      allow read: if true;
+      allow write: if isValidId(settingId) && isAdmin();
+    }
+
+    // Orders: Anyone can create (guest or auth) with valid distance zone shipping charges and read for tracking by ID, Admin can manage, and checkout/Stripe updates are allowed
+    match /orders/{orderId} {
+      allow read: if true;
+      allow create: if isValidOrderCreate(incoming());
+      allow update: if isAdmin() || (
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'paymentStatus', 'stripeSessionId', 'utrNumber', 'loyaltyProcessed', 'updatedAt'])
+      );
+      allow delete: if isAdmin();
+    }
+  }
+}

@@ -1,0 +1,154 @@
+{
+  "entities": {
+    "Product": {
+      "title": "Product",
+      "description": "A curated gift item in the gallery",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 3, "maxLength": 150 },
+        "sku": { "type": "string", "minLength": 2, "maxLength": 64 },
+        "skuNormalized": { "type": "string", "minLength": 2, "maxLength": 64 },
+        "description": { "type": "string", "minLength": 10, "maxLength": 3000 },
+        "price": { "type": "number", "minimum": 1 },
+        "oldPrice": { "type": "number" },
+        "discount": { "type": "number", "minimum": 0, "maximum": 99 },
+        "category": { "type": "string" },
+        "categorySlug": { "type": "string", "pattern": "^[a-z0-9-]+$" },
+        "subcategorySlug": { "type": "string", "pattern": "^[a-z0-9-]*$" },
+        "image": { "type": "string", "format": "uri" },
+        "images": { "type": "array", "maxLength": 10 },
+        "additionalImages": { "type": "array", "maxLength": 10 },
+        "stock": { "type": "number", "minimum": 0 },
+        "status": { "type": "string", "enum": ["active", "inactive"] },
+        "rating": { "type": "number", "minimum": 0, "maximum": 5 },
+        "reviewCount": { "type": "number", "minimum": 0 },
+        "isBestseller": { "type": "boolean" },
+        "isFeatured": { "type": "boolean" },
+        "isPersonalized": { "type": "boolean" },
+        "occasion": { "type": "array" },
+        "recipient": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "sku", "skuNormalized", "description", "price", "categorySlug", "image", "stock", "status"]
+    },
+    "User": {
+      "title": "User",
+      "description": "A registered customer or administrator",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "email": { "type": "string", "format": "email" },
+        "name": { "type": "string" },
+        "role": { "type": "string", "enum": ["user", "admin"] },
+        "wishlist": { "type": "array" },
+        "recentSearches": { "type": "array", "maxLength": 10 },
+        "loyaltyPoints": { "type": "number" },
+        "lifetimePointsEarned": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "role", "loyaltyPoints"]
+    },
+    "LoyaltyTransaction": {
+      "title": "LoyaltyTransaction",
+      "description": "A single earn or redeem loyalty points ledger record",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "type": { "type": "string", "enum": ["earned", "redeemed", "bonus"] },
+        "points": { "type": "number" },
+        "description": { "type": "string", "maxLength": 200 },
+        "orderId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "type", "points", "description", "createdAt"]
+    },
+    "Order": {
+      "title": "Order",
+      "description": "A customer's gift purchase",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "userEmail": { "type": "string", "format": "email" },
+        "items": { "type": "array" },
+        "itemsSubtotal": { "type": "number" },
+        "shippingCharge": { "type": "number" },
+        "distanceZone": { "type": "string", "enum": ["zone_1", "zone_2", "zone_3"] },
+        "distanceZoneLabel": { "type": "string" },
+        "estimatedDistanceKm": { "type": "number" },
+        "deliveryTimeline": { "type": "string" },
+        "shippingDistanceKm": { "type": "number" },
+        "shippingTier": { "type": "string" },
+        "codFee": { "type": "number" },
+        "subtotal": { "type": "number" },
+        "originalSubtotal": { "type": "number" },
+        "pointsRedeemed": { "type": "number" },
+        "pointsDiscount": { "type": "number" },
+        "pointsEarned": { "type": "number" },
+        "loyaltyProcessed": { "type": "boolean" },
+        "shipping": { "type": "object" },
+        "paymentMethod": { "type": "string", "enum": ["COD", "UPI", "STRIPE"] },
+        "paymentStatus": { "type": "string", "enum": ["pending", "paid", "failed"] },
+        "stripeSessionId": { "type": "string" },
+        "utrNumber": { "type": "string" },
+        "deliveryDate": { "type": "string" },
+        "orderNotes": { "type": "string", "maxLength": 500 },
+        "omitInvoice": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["pending", "confirmed", "shipped", "delivered", "cancelled"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "userEmail", "items", "subtotal", "shippingCharge", "distanceZone", "codFee", "shipping", "status"]
+    },
+    "Category": {
+      "title": "Category",
+      "description": "A department in the gallery",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "slug": { "type": "string", "pattern": "^[a-z0-9-]+$" },
+        "icon": { "type": "string" },
+        "image": { "type": "string" },
+        "description": { "type": "string" },
+        "subcategories": { "type": "array" }
+      },
+      "required": ["name", "slug", "image"]
+    },
+    "ProductMedia": {
+      "title": "ProductMedia",
+      "description": "Persistent product image data stored when Cloud Storage bucket is unavailable",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 3, "maxLength": 128 },
+        "dataUrl": { "type": "string", "minLength": 20, "maxLength": 900000 },
+        "mimeType": { "type": "string", "enum": ["image/jpeg", "image/png", "image/webp", "image/gif"] },
+        "fileName": { "type": "string", "maxLength": 200 },
+        "skuFolder": { "type": "string", "maxLength": 100 },
+        "uploadedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "dataUrl", "mimeType", "createdAt"]
+    },
+    "ShippingZoneSettings": {
+      "title": "ShippingZoneSettings",
+      "description": "Editable Mumbai PIN-to-distance zone shipping rules",
+      "type": "object",
+      "properties": {
+        "rules": { "type": "array" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "updatedBy": { "type": "string" }
+      },
+      "required": ["rules"]
+    }
+  },
+  "firestore": {
+    "/products/{productId}": { "schema": "Product", "description": "Gift gallery inventory" },
+    "/productMedia/{mediaId}": { "schema": "ProductMedia", "description": "Uploaded product images persisted in Firestore" },
+    "/users/{userId}": { "schema": "User", "description": "User profiles, loyalty balance, and permissions" },
+    "/users/{userId}/loyaltyTransactions/{transactionId}": { "schema": "LoyaltyTransaction", "description": "Customer loyalty point earn and redeem history" },
+    "/orders/{orderId}": { "schema": "Order", "description": "Customer purchase records" },
+    "/categories/{categoryId}": { "schema": "Category", "description": "Gallery department structure" },
+    "/settings/{settingId}": { "schema": "ShippingZoneSettings", "description": "Admin-editable store configuration documents" }
+  }
+}

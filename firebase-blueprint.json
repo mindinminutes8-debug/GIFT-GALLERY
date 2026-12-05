@@ -1,0 +1,235 @@
+{
+  "entities": {
+    "Product": {
+      "title": "Product",
+      "description": "A curated gift item in the gallery",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 3, "maxLength": 150 },
+        "sku": { "type": "string", "minLength": 2, "maxLength": 64 },
+        "skuNormalized": { "type": "string", "minLength": 2, "maxLength": 64 },
+        "description": { "type": "string", "minLength": 10, "maxLength": 3000 },
+        "price": { "type": "number" },
+        "oldPrice": { "type": "number" },
+        "discount": { "type": "number" },
+        "category": { "type": "string", "maxLength": 120 },
+        "categorySlug": { "type": "string", "pattern": "^[a-z0-9-]+$" },
+        "subcategorySlug": { "type": "string", "pattern": "^[a-z0-9-]*$" },
+        "image": { "type": "string", "maxLength": 2048 },
+        "images": { "type": "array" },
+        "additionalImages": { "type": "array" },
+        "stock": { "type": "number" },
+        "status": { "type": "string", "enum": ["active", "inactive"] },
+        "rating": { "type": "number" },
+        "reviewCount": { "type": "number" },
+        "isBestseller": { "type": "boolean" },
+        "isFeatured": { "type": "boolean" },
+        "isPersonalized": { "type": "boolean" },
+        "occasion": { "type": "array" },
+        "recipient": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "sku", "skuNormalized", "description", "price", "categorySlug", "image", "stock", "status"]
+    },
+    "User": {
+      "title": "User",
+      "description": "A registered customer or administrator",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "email": { "type": "string", "format": "email", "maxLength": 256 },
+        "name": { "type": "string", "maxLength": 120 },
+        "role": { "type": "string", "enum": ["user", "admin"] },
+        "wishlist": { "type": "array" },
+        "recentSearches": { "type": "array" },
+        "loyaltyPoints": { "type": "number" },
+        "lifetimePointsEarned": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "role", "loyaltyPoints"]
+    },
+    "AdminEntry": {
+      "title": "AdminEntry",
+      "description": "Authorized administrator email record",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "format": "email", "maxLength": 256 },
+        "addedBy": { "type": "string", "maxLength": 256 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email"]
+    },
+    "LoyaltyTransaction": {
+      "title": "LoyaltyTransaction",
+      "description": "A single earn or redeem loyalty points ledger record",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128 },
+        "type": { "type": "string", "enum": ["earned", "redeemed", "bonus"] },
+        "points": { "type": "number" },
+        "description": { "type": "string", "maxLength": 200 },
+        "orderId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "type", "points", "description", "createdAt"]
+    },
+    "Order": {
+      "title": "Order",
+      "description": "A customer's gift purchase",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128 },
+        "userEmail": { "type": "string", "format": "email", "maxLength": 256 },
+        "items": { "type": "array" },
+        "itemsSubtotal": { "type": "number" },
+        "shippingCharge": { "type": "number" },
+        "distanceZone": { "type": "string", "enum": ["zone_1", "zone_2", "zone_3"] },
+        "distanceZoneLabel": { "type": "string", "maxLength": 120 },
+        "estimatedDistanceKm": { "type": "number" },
+        "deliveryTimeline": { "type": "string", "maxLength": 120 },
+        "subtotal": { "type": "number" },
+        "originalSubtotal": { "type": "number" },
+        "pointsRedeemed": { "type": "number" },
+        "pointsDiscount": { "type": "number" },
+        "occasionDiscount": { "type": "number" },
+        "occasionOfferId": { "type": "string", "maxLength": 128 },
+        "pointsEarned": { "type": "number" },
+        "loyaltyProcessed": { "type": "boolean" },
+        "shipping": { "type": "object" },
+        "paymentMethod": { "type": "string", "enum": ["UPI", "BANK_TRANSFER", "STRIPE"] },
+        "paidTo": { "type": "string", "enum": ["primary", "alternate"] },
+        "paymentStatus": { "type": "string", "enum": ["pending", "pending_verification", "paid", "rejected", "failed"] },
+        "stripeSessionId": { "type": "string", "maxLength": 256 },
+        "utrNumber": { "type": "string", "maxLength": 120 },
+        "paymentScreenshotUrl": { "type": "string", "maxLength": 2048 },
+        "paymentScreenshotId": { "type": "string", "maxLength": 128 },
+        "adminPaymentNote": { "type": "string", "maxLength": 500 },
+        "deliveryDate": { "type": "string", "maxLength": 64 },
+        "orderNotes": { "type": "string", "maxLength": 500 },
+        "omitInvoice": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["pending", "confirmed", "shipped", "delivered", "cancelled"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "userEmail", "items", "subtotal", "shipping", "paymentMethod", "status"]
+    },
+    "Category": {
+      "title": "Category",
+      "description": "A department in the gallery",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "maxLength": 100 },
+        "slug": { "type": "string", "pattern": "^[a-z0-9-]+$" },
+        "icon": { "type": "string", "maxLength": 64 },
+        "image": { "type": "string", "maxLength": 2048 },
+        "description": { "type": "string", "maxLength": 500 }
+      },
+      "required": ["name", "slug", "image"]
+    },
+    "ProductMedia": {
+      "title": "ProductMedia",
+      "description": "Persistent product and QR image data stored in Firestore",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 3, "maxLength": 128 },
+        "dataUrl": { "type": "string", "minLength": 20, "maxLength": 900000 },
+        "mimeType": { "type": "string", "enum": ["image/jpeg", "image/png", "image/webp", "image/gif"] },
+        "fileName": { "type": "string", "maxLength": 200 },
+        "skuFolder": { "type": "string", "maxLength": 100 },
+        "uploadedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "dataUrl", "mimeType", "createdAt"]
+    },
+    "PaymentProof": {
+      "title": "PaymentProof",
+      "description": "Private customer payment screenshot record for order verification",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 3, "maxLength": 128 },
+        "dataUrl": { "type": "string", "minLength": 20, "maxLength": 900000 },
+        "mimeType": { "type": "string", "enum": ["image/jpeg", "image/png", "image/webp"] },
+        "fileName": { "type": "string", "maxLength": 200 },
+        "uploadedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "dataUrl", "mimeType", "uploadedBy", "createdAt"]
+    },
+    "PaymentSettings": {
+      "title": "PaymentSettings",
+      "description": "Admin-managed payment methods, UPI ID, bank transfer details, and instructions stored at settings/payment",
+      "type": "object",
+      "properties": {
+        "payeeName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "upiId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9._-]{2,64}@[a-zA-Z0-9]{2,32}$" },
+        "secondaryUpiId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9._-]{2,64}@[a-zA-Z0-9]{2,32}$" },
+        "secondaryPayeeName": { "type": "string", "maxLength": 120 },
+        "accountHolder": { "type": "string", "maxLength": 120 },
+        "accountNumber": { "type": "string", "maxLength": 32 },
+        "ifscCode": { "type": "string", "maxLength": 20 },
+        "bankName": { "type": "string", "maxLength": 120 },
+        "instructions": { "type": "string", "maxLength": 1000 },
+        "uploadedQrUrl": { "type": "string", "maxLength": 2048 },
+        "uploadedQrPath": { "type": "string", "maxLength": 512 },
+        "enableUpi": { "type": "boolean" },
+        "enableBankTransfer": { "type": "boolean" },
+        "enableStripe": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "updatedBy": { "type": "string", "maxLength": 256 }
+      },
+      "required": ["payeeName", "upiId", "enableUpi", "enableBankTransfer", "enableStripe"]
+    },
+    "SeoSettings": {
+      "title": "SeoSettings",
+      "description": "Admin-managed global SEO title, meta description, keywords, robots, and OpenGraph social card settings stored at settings/seo",
+      "type": "object",
+      "properties": {
+        "siteName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "siteTitle": { "type": "string", "minLength": 10, "maxLength": 140 },
+        "metaDescription": { "type": "string", "minLength": 30, "maxLength": 320 },
+        "keywords": { "type": "string", "maxLength": 500 },
+        "ogTitle": { "type": "string", "maxLength": 140 },
+        "ogDescription": { "type": "string", "maxLength": 320 },
+        "ogImage": { "type": "string", "maxLength": 2048 },
+        "twitterCard": { "type": "string", "enum": ["summary_large_image", "summary"] },
+        "canonicalBaseUrl": { "type": "string", "maxLength": 300 },
+        "robots": { "type": "string", "enum": ["index, follow", "noindex, nofollow"] },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "updatedBy": { "type": "string", "maxLength": 256 }
+      },
+      "required": ["siteName", "siteTitle", "metaDescription", "twitterCard", "robots"]
+    },
+    "ShippingSettings": {
+      "title": "ShippingSettings",
+      "description": "Admin-managed delivery & shipping pricing configuration stored at settings/shipping",
+      "type": "object",
+      "properties": {
+        "pricingMode": { "type": "string", "enum": ["zone", "flat"] },
+        "freeShippingThreshold": { "type": "number" },
+        "flatShippingFee": { "type": "number" },
+        "zone1Fee": { "type": "number" },
+        "zone2Fee": { "type": "number" },
+        "zone3Fee": { "type": "number" },
+        "zone1Timeline": { "type": "string", "maxLength": 80 },
+        "zone2Timeline": { "type": "string", "maxLength": 80 },
+        "zone3Timeline": { "type": "string", "maxLength": 80 },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "updatedBy": { "type": "string", "maxLength": 256 }
+      },
+      "required": ["pricingMode", "freeShippingThreshold", "flatShippingFee", "zone1Fee", "zone2Fee", "zone3Fee"]
+    }
+  },
+  "firestore": {
+    "/admins/{adminEmail}": { "schema": "AdminEntry", "description": "Admin email allowlist" },
+    "/products/{productId}": { "schema": "Product", "description": "Gift gallery inventory" },
+    "/productMedia/{mediaId}": { "schema": "ProductMedia", "description": "Uploaded product and QR images persisted in Firestore" },
+    "/paymentProofs/{proofId}": { "schema": "PaymentProof", "description": "Customer payment verification screenshots" },
+    "/users/{userId}": { "schema": "User", "description": "User profiles, loyalty balance, and permissions" },
+    "/users/{userId}/loyaltyTransactions/{transactionId}": { "schema": "LoyaltyTransaction", "description": "Customer loyalty point earn and redeem history" },
+    "/orders/{orderId}": { "schema": "Order", "description": "Customer purchase records" },
+    "/categories/{categoryId}": { "schema": "Category", "description": "Gallery department structure" },
+    "/settings/{settingId}": { "schema": "PaymentSettings", "description": "Store payment configuration (settings/payment), SEO configuration (settings/seo), and shipping & delivery configuration (settings/shipping)" }
+  }
+}

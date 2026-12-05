@@ -1,0 +1,276 @@
+import {
+  Baby,
+  BookOpen,
+  Briefcase,
+  Cake,
+  Flame,
+  Gift,
+  Heart,
+  Home,
+  Package,
+  Sparkles,
+  Utensils,
+} from 'lucide-react';
+import { Category } from '../types/store';
+
+export const STORE_INFO = {
+  storeName: 'Gift Gallery',
+  tagline: 'Exquisite Premium Gifts for Every Milestone',
+  aboutText:
+    'Curating unforgettable moments of joy and celebration. Discover artisanal gift hampers, personalized keepsakes, and luxury treasures handcrafted in Andheri East, Mumbai with express delivery across India.',
+  address: {
+    shopNo: 'Shop No 1',
+    landmark: 'Opp: Crescent Exotica',
+    chawl: 'Charlie Gomes Chawl',
+    street: 'Marol Village Rd',
+    area: 'Bori Colony, Marol',
+    suburb: 'Andheri East',
+    city: 'Mumbai',
+    state: 'Maharashtra',
+    pincode: '400059',
+    country: 'India',
+    line1: 'Shop No 1, Opp: Crescent Exotica, Charlie Gomes Chawl',
+    line2: 'Marol Village Rd, Bori Colony, Marol, Andheri East',
+    fullAddress:
+      'Shop No 1, Opp: Crescent Exotica, Charlie Gomes Chawl, Marol Village Rd, Bori Colony, Marol, Andheri East, Mumbai, Maharashtra 400059',
+  },
+  phone: {
+    display: '+91 86525 35050',
+    raw: '918652535050',
+    tel: 'tel:+918652535050',
+  },
+  email: {
+    support: 'narpatrock13@gmail.com',
+    inquiries: 'orders@giftgallery.in',
+  },
+  hours: {
+    workingDays: 'Monday – Sunday',
+    timing: '10:00 AM – 9:00 PM IST',
+  },
+  googleMaps: {
+    directionsUrl:
+      'https://www.google.com/maps/search/?api=1&query=Shop+No+1+Opp+Crescent+Exotica+Charlie+Gomes+Chawl+Marol+Village+Rd+Bori+Colony+Marol+Andheri+East+Mumbai+400059',
+    embedUrl:
+      'https://maps.google.com/maps?q=Shop+No+1,+Opp:+Crescent+Exotica,+Marol+Village+Rd,+Andheri+East,+Mumbai+400059&t=&z=15&ie=UTF8&iwloc=&output=embed',
+  },
+  socialLinks: {
+    whatsapp:
+      'https://wa.me/918652535050?text=Hi%20Gift%20Gallery%2C%20I%20need%20help%20with%20a%20gift',
+  },
+  payments: {
+    upi: {
+      id: 'paytm.s3dpkr3@pty',
+      secondaryId: 'paytmqr6hd1yx@ptys',
+      name: 'Gift Gallery',
+      displayNote: 'Gift Gallery Mumbai Order',
+    },
+  },
+  announcements: [
+    '✨ Free Premium Gift Wrapping on orders above ₹1,999',
+    '🚚 Express Delivery Across India • Based in Mumbai',
+    '⚡ Instant UPI, Bank Transfer & Card Payments Available',
+    '🎁 100% Handcrafted & Verified Artisan Quality',
+  ],
+};
+
+export const BUDGET_FILTERS = [
+  { name: 'Under ₹499', slug: 'under-499', maxPrice: 499, label: 'Gifts under ₹499' },
+  { name: 'Under ₹999', slug: 'under-999', maxPrice: 999, label: 'Gifts under ₹999' },
+];
+
+export const OCCASIONS = [
+  { name: 'Birthday', slug: 'Birthday' },
+  { name: 'Anniversary', slug: 'Anniversary' },
+  { name: 'Wedding', slug: 'Wedding' },
+  { name: 'Diwali', slug: 'Diwali' },
+  { name: 'Rakhi', slug: 'Rakhi' },
+  { name: "Valentine's Day", slug: "Valentine's Day" },
+  { name: 'Baby Shower', slug: 'Baby Shower' },
+  { name: 'Housewarming', slug: 'Housewarming' },
+];
+
+export const CATEGORIES: Category[] = [
+  {
+    name: 'Birthday Gifts',
+    slug: 'birthday-gifts',
+    icon: Cake,
+    image: '/assets/images/category_birthday_1794042640841.jpg',
+    description: 'Celebrate birthdays with thoughtful, memorable gifts designed to bring a smile.',
+    subcategories: [
+      { name: 'For Him', slug: 'for-him' },
+      { name: 'For Her', slug: 'for-her' },
+      { name: 'For Kids', slug: 'for-kids' },
+      { name: 'Photo Gifts', slug: 'birthday-photo-gifts' },
+      { name: 'Surprise Hampers', slug: 'birthday-hampers' },
+    ],
+  },
+  {
+    name: 'Books & Stationery',
+    slug: 'books-stationery',
+    icon: BookOpen,
+    image: '/assets/images/cat_books_stationery_1794733976445.jpg',
+    description:
+      'Inspire young readers, artists, and writers with story books, drawing kits, and fine stationery.',
+    subcategories: [
+      { name: 'Story Books', slug: 'story-books' },
+      { name: 'Pencils', slug: 'pencils' },
+      { name: 'Sketch Pens', slug: 'sketch-pens' },
+      { name: 'Oil Pastels', slug: 'oil-pastels' },
+      { name: 'Notebooks & Diaries', slug: 'notebooks-diaries' },
+      { name: 'Drawing & Coloring Books', slug: 'drawing-coloring-books' },
+      { name: 'Crayons & Color Pencils', slug: 'crayons-color-pencils' },
+      { name: 'Watercolors & Paint Sets', slug: 'watercolors-paints' },
+      { name: 'Gel Pens & Markers', slug: 'pens-markers' },
+      { name: 'Erasers, Sharpeners & Rulers', slug: 'erasers-sharpeners' },
+      { name: 'Geometry & Art Kits', slug: 'geometry-art-kits' },
+      { name: 'Stickers & Craft Supplies', slug: 'stickers-craft' },
+      { name: 'Art & Craft Supplies', slug: 'art-craft-supplies' },
+      {
+        name: "Kids' Art Sets & Kits",
+        slug: 'kids-art-sets-kits',
+        parentSlug: 'art-craft-supplies',
+      },
+    ],
+  },
+  {
+    name: 'Anniversary & Romantic',
+    slug: 'anniversary-romantic',
+    icon: Heart,
+    image: '/assets/images/category_anniversary_1794042667332.jpg',
+    description: 'Cherish love and milestones with romantic gifts and timeless keepsakes.',
+    subcategories: [
+      { name: 'For Wife', slug: 'for-wife' },
+      { name: 'For Husband', slug: 'for-husband' },
+      { name: 'Couple Watches', slug: 'couple-watches' },
+      { name: 'Romantic Hampers', slug: 'romantic-hampers' },
+      { name: 'Gold & Jewelry', slug: 'gold-jewelry' },
+      { name: 'Preserved Roses', slug: 'preserved-roses' },
+    ],
+  },
+  {
+    name: 'Wedding Gifts',
+    slug: 'wedding-gifts',
+    icon: Sparkles,
+    image: '/assets/images/category_wedding_1794042640507.jpg',
+    description: 'Bless newly-weds with prestigious gifts, elegant dinnerware, and luxury hampers.',
+    subcategories: [
+      { name: 'Bride & Groom Gifts', slug: 'bride-groom' },
+      { name: 'Luxury Dinnerware', slug: 'dinnerware' },
+      { name: 'Silver & Gold Keepsakes', slug: 'silver-gold' },
+      { name: 'Wedding Hampers', slug: 'wedding-hampers' },
+      { name: 'Custom Name Plates', slug: 'wedding-name-plates' },
+      { name: 'Return Gifts', slug: 'return-gifts' },
+    ],
+  },
+  {
+    name: 'Festival Gifts',
+    slug: 'festival-gifts',
+    icon: Flame,
+    image: '/assets/images/cat_spiritual_gifts_1794077854266.jpg',
+    description: 'Honor cultural celebrations with sacred idols, dry fruits, and festive lights.',
+    subcategories: [
+      { name: 'Diwali Hampers', slug: 'diwali-hampers' },
+      { name: 'Gourmet Sweets & Dry Fruits', slug: 'sweets-dry-fruits' },
+      { name: 'Puja Essentials & Idols', slug: 'puja-idols' },
+      { name: 'Festive Candles & Diyas', slug: 'diyas-candles' },
+      { name: 'Silver Coins & Bars', slug: 'silver-coins' },
+      { name: 'New Year & Holiday Gifts', slug: 'new-year-christmas' },
+    ],
+  },
+  {
+    name: 'Baby & Kids',
+    slug: 'baby-kids',
+    icon: Baby,
+    image: '/assets/images/category_baby_shower_1794042666833.jpg',
+    description: 'Gentle, delightful presents for newborns, baby showers, and growing kids.',
+    subcategories: [
+      { name: 'Baby Shower Hampers', slug: 'baby-shower' },
+      { name: 'Plush Soft Toys', slug: 'soft-toys' },
+      { name: 'Educational Toys', slug: 'educational-games' },
+      { name: 'Personalized Baby Keepsakes', slug: 'baby-keepsakes' },
+      { name: 'Baby Care Sets', slug: 'baby-care-sets' },
+      { name: 'Kids Room Decor', slug: 'kids-decor' },
+    ],
+  },
+  {
+    name: 'Personalized Gifts',
+    slug: 'personalized',
+    icon: Gift,
+    image: '/assets/images/cat_personalized_1794043455837.jpg',
+    description: 'Add a personal touch to your gifts with custom names, engravings, and photos.',
+    subcategories: [
+      { name: 'Mugs', slug: 'mugs' },
+      { name: 'Photo Frames', slug: 'photo-frames' },
+      { name: 'Cushions', slug: 'cushions' },
+      { name: 'Name Plates', slug: 'name-plates' },
+      { name: 'Keychains', slug: 'keychains' },
+      { name: 'Photo Calendars', slug: 'photo-calendars' },
+      { name: 'Engraved Accessories', slug: 'engraved-accessories' },
+    ],
+  },
+  {
+    name: 'Corporate Gifts',
+    slug: 'corporate-gifts',
+    icon: Briefcase,
+    image: '/assets/images/cat_corporate_1794043455535.jpg',
+    description: 'Elevate business relationships with executive gifts and custom employee kits.',
+    subcategories: [
+      { name: 'Executive Leather Goods', slug: 'leather-goods' },
+      { name: 'Branded Tech Accessories', slug: 'tech-accessories' },
+      { name: 'Desk Organizers & Diaries', slug: 'desk-organizers' },
+      { name: 'Welcome Kits', slug: 'welcome-kits' },
+      { name: 'Premium Pen Sets', slug: 'premium-pens' },
+      { name: 'Client Appreciation Hampers', slug: 'client-hampers' },
+    ],
+  },
+  {
+    name: 'Gift Hampers & Combos',
+    slug: 'hampers',
+    icon: Package,
+    image: '/assets/images/cat_hampers_1794043455217.jpg',
+    description: 'Curated gift hampers combining artisanal sweets, premium goods, and treats.',
+    subcategories: [
+      { name: 'Gourmet Food Hampers', slug: 'gourmet-hampers' },
+      { name: 'Self Care & Spa Combos', slug: 'spa-combos' },
+      { name: 'Tea & Coffee Collections', slug: 'tea-coffee-combos' },
+      { name: 'Luxury Chocolate Boxes', slug: 'chocolate-boxes' },
+      { name: 'Celebration Gift Boxes', slug: 'celebration-boxes' },
+      { name: 'Dry Fruit Hampers', slug: 'dry-fruit-hampers' },
+    ],
+  },
+  {
+    name: 'Home Decor',
+    slug: 'home-decor',
+    icon: Home,
+    image: '/assets/images/cat_home_decor_1794043455846.jpg',
+    description: 'Aesthetic pieces to transform any living space into a warm, stylish haven.',
+    subcategories: [
+      { name: 'Scented Candles & Diffusers', slug: 'candles-diffusers' },
+      { name: 'Wall Art & Clocks', slug: 'wall-art' },
+      { name: 'Ceramic & Brass Vases', slug: 'vases' },
+      { name: 'Table Lamps & Lighting', slug: 'table-lamps' },
+      { name: 'Decorative Accents', slug: 'decorative-accents' },
+      { name: 'Indoor Planters', slug: 'planters' },
+    ],
+  },
+  {
+    name: 'Kitchen & Dining',
+    slug: 'kitchen-dining',
+    icon: Utensils,
+    image: '/assets/images/cat_kitchen_dining_1794764947481.jpg',
+    description:
+      'Elevate everyday dining with insulated water bottles, copper drinkware, ceramic mugs, and curated kitchen gifts.',
+    subcategories: [
+      { name: 'Water Bottles & Hydration', slug: 'water-bottles-hydration' },
+      { name: 'Thermos & Insulated Flasks', slug: 'thermos-flasks' },
+      { name: 'Copper & Brass Drinkware', slug: 'copper-drinkware' },
+      { name: 'Coffee Mugs & Tea Sets', slug: 'coffee-mugs-tea-sets' },
+      { name: 'Lunch Boxes & Tiffins', slug: 'lunch-boxes-tiffins' },
+      { name: 'Serveware & Bowls', slug: 'serveware-bowls' },
+      { name: 'Glassware & Carafes', slug: 'glassware-carafes' },
+      { name: 'Kitchen Storage & Jars', slug: 'kitchen-storage-jars' },
+      { name: 'Coasters & Table Mats', slug: 'coasters-table-mats' },
+      { name: 'Dining Gift Sets', slug: 'dining-gift-sets' },
+    ],
+  },
+];

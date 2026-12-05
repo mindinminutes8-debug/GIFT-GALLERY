@@ -1,0 +1,8 @@
+{
+  "name": "Gift Gallery",
+  "description": "Artisanal gift hampers, personalized keepsakes and floral creations in Andheri East, Mumbai. Delivery across India.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

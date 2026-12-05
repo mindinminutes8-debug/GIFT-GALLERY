@@ -1,0 +1,106 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Plus Jakarta Sans", sans-serif;
+  --font-serif: "Cinzel", serif;
+  --font-mono: "JetBrains Mono", monospace;
+
+  --color-cream: #fdfcf8;
+  --color-cream-dark: #f9f6f0;
+  --color-burgundy: #4a0e0e;
+  --color-burgundy-light: #6b1212;
+  --color-gold: #d4af37;
+  --color-gold-light: #eadfc7;
+  --color-text-main: #6b5b4b;
+  --color-text-dark: #2a0808;
+}
+
+:root {
+  --cream: #fdfcf8;
+  --cream-dark: #f9f6f0;
+  --burgundy: #4a0e0e;
+  --burgundy-light: #6b1212;
+  --gold: #d4af37;
+  --gold-light: #eadfc7;
+  --text-main: #6b5b4b;
+  --text-dark: #2a0808;
+}
+
+@layer base {
+  html,
+  body {
+    -webkit-tap-highlight-color: transparent;
+    overflow-x: hidden;
+  }
+
+  body {
+    background-color: var(--color-cream);
+    font-family: var(--font-sans);
+    color: var(--color-text-main);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  body ::selection,
+  body::selection {
+    background-color: color-mix(in oklab, var(--color-burgundy) 10%, transparent);
+    color: var(--color-burgundy);
+  }
+
+  h1,
+  h2,
+  h3,
+  h4,
+  h5,
+  h6 {
+    font-family: var(--font-serif);
+    color: var(--color-burgundy);
+  }
+
+  button,
+  a,
+  select,
+  input {
+    touch-action: manipulation;
+  }
+
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
+
+  .no-scrollbar {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+  }
+}
+
+@layer components {
+  .btn-primary {
+    @apply flex items-center justify-center gap-2 rounded-xl bg-burgundy min-h-[44px] px-5 py-3 sm:px-8 sm:py-4 font-bold text-white shadow-xl shadow-burgundy/20 transition-all hover:bg-burgundy-light active:scale-95;
+  }
+
+  .btn-secondary {
+    @apply flex items-center justify-center gap-2 rounded-xl bg-gold min-h-[44px] px-5 py-3 sm:px-8 sm:py-4 font-bold text-burgundy shadow-xl shadow-gold/20 transition-all hover:bg-gold-light active:scale-95;
+  }
+
+  .input-field {
+    @apply h-12 sm:h-14 w-full rounded-xl sm:rounded-2xl border border-gold-light bg-cream-dark px-4 sm:px-6 text-base sm:text-sm outline-none transition-all placeholder:text-text-main/40 focus:ring-2 focus:ring-burgundy;
+  }
+
+  .card-premium {
+    @apply overflow-hidden rounded-2xl sm:rounded-[32px] border border-gold-light bg-white transition-all duration-500 hover:shadow-2xl hover:shadow-burgundy/5;
+  }
+}
+
+@keyframes shimmer {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
+.shimmer {
+  background: linear-gradient(90deg, #f9f6f0 25%, #fdfcf8 50%, #f9f6f0 75%) 0 0 / 200% 100%;
+  animation: 1.5s infinite shimmer;
+}
