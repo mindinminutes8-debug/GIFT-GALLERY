@@ -15,7 +15,6 @@ import { doc, updateDoc } from 'firebase/firestore';
 import { useToast } from '../../contexts/ToastContext';
 import { db, handleFirestoreError, OperationType } from '../../lib/firebase';
 import { copyToClipboardSafely, resolvePaymentScreenshotUrl } from '../../services/paymentService';
-import { syncOrderOfferStatus } from '../../services/occasionMarketingService';
 import { fetchProductByIdFromSupabase, patchProductFields } from '../../services/productService';
 import { Order, OrderStatus, PaymentVerificationStatus } from '../../types/store';
 import { formatINR } from '../../utils/formatters';
@@ -190,13 +189,6 @@ export const OrdersPanel: React.FC<OrdersPanelProps> = ({ orders, onReload }) =>
         }
         await awardOrderEarnedPoints(order).catch((err) => {
           console.warn('Could not award order loyalty points:', err);
-        });
-        await syncOrderOfferStatus(order.id, 'finalize').catch((err) => {
-          console.warn('Could not finalize occasion offer redemption:', err);
-        });
-      } else if (nextPaymentStatus === 'rejected') {
-        await syncOrderOfferStatus(order.id, 'release').catch((err) => {
-          console.warn('Could not release occasion offer reservation:', err);
         });
       }
 

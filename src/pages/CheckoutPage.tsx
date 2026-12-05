@@ -58,12 +58,6 @@ import {
   resolveShippingQuote,
 } from '../utils/shipping';
 import {
-  evaluateCheckoutOffer,
-  releaseCheckoutOffer,
-  reserveCheckoutOffer,
-} from '../services/occasionMarketingService';
-import type { CheckoutOfferQuote } from '../types/marketing';
-import {
   calculatePointsEarned,
   LOYALTY_CONFIG,
   submitOrderWithLoyaltyRedemption,
@@ -71,7 +65,7 @@ import {
 
 export const CheckoutPage: React.FC = () => {
   const { items, subtotal, clearCart, refreshCart } = useCart();
-  const { user, loyaltyPoints, signInWithGoogle, occasionProfile } = useAuth();
+  const { user, loyaltyPoints, signInWithGoogle } = useAuth();
   const { showToast } = useToast();
 
   useEffect(() => {
@@ -87,7 +81,6 @@ export const CheckoutPage: React.FC = () => {
   const [confirmedTotal, setConfirmedTotal] = useState(0);
   const [confirmedItemsSubtotal, setConfirmedItemsSubtotal] = useState(0);
   const [confirmedDiscount, setConfirmedDiscount] = useState(0);
-  const [confirmedOccasionDiscount, setConfirmedOccasionDiscount] = useState(0);
   const [confirmedMethod, setConfirmedMethod] = useState<PaymentMethodType>('STRIPE');
   const [confirmedPaidTo, setConfirmedPaidTo] = useState<'primary' | 'alternate' | undefined>(
     undefined
@@ -104,16 +97,14 @@ export const CheckoutPage: React.FC = () => {
 
   const [pointsToRedeem, setPointsToRedeem] = useState(0);
   const [loyaltySummary, setLoyaltySummary] = useState({ redeemed: 0, earned: 0 });
-  const [occasionQuote, setOccasionQuote] = useState<CheckoutOfferQuote | null>(null);
-  const [checkingOccasionOffer, setCheckingOccasionOffer] = useState(false);
 
   const [form, setForm] = useState({
-    fullName: occasionProfile?.fullName || user?.displayName || '',
-    email: occasionProfile?.email || user?.email || '',
+    fullName: user?.displayName || '',
+    email: user?.email || '',
     address: '',
     city: '',
     zipCode: savedPincode || '',
-    phone: occasionProfile?.phone || '',
+    phone: '',
     paymentMethod: 'UPI' as PaymentMethodType,
   });
 
@@ -128,45 +119,14 @@ export const CheckoutPage: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    if (user || occasionProfile) {
+    if (user) {
       setForm((prev) => ({
         ...prev,
-        fullName: prev.fullName || occasionProfile?.fullName || user?.displayName || '',
-        email: prev.email || occasionProfile?.email || user?.email || '',
-        phone: prev.phone || occasionProfile?.phone || '',
+        fullName: prev.fullName || user.displayName || '',
+        email: prev.email || user.email || '',
       }));
     }
-  }, [user, occasionProfile]);
-
-  // Automatically evaluate active personalized occasion offers on the server (no coupon code needed)
-  const cartSignature = useMemo(
-    () => items.map((it) => `${it.id}:${it.quantity}:${it.price}`).sort().join('|'),
-    [items]
-  );
-
-  useEffect(() => {
-    if (!user?.uid || items.length === 0 || step === 'confirmation') {
-      setOccasionQuote(null);
-      return;
-    }
-    let active = true;
-    setCheckingOccasionOffer(true);
-    evaluateCheckoutOffer(items.map((it) => ({ id: it.id, quantity: it.quantity })))
-      .then((quote) => {
-        if (active) {
-          setOccasionQuote(quote?.applied ? quote : null);
-        }
-      })
-      .catch(() => {
-        if (active) setOccasionQuote(null);
-      })
-      .finally(() => {
-        if (active) setCheckingOccasionOffer(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [user?.uid, cartSignature, step]);
+  }, [user]);
 
   const enabledMethods = useMemo<PaymentMethodType[]>(() => {
     const list: PaymentMethodType[] = [];
@@ -207,12 +167,10 @@ export const CheckoutPage: React.FC = () => {
     [subtotal, shippingSettings, form.zipCode, savedPincode]
   );
   const originalTotal = subtotal;
-  const occasionDiscount = occasionQuote?.applied ? Math.max(0, Number(occasionQuote.discountAmount || 0)) : 0;
-  const totalAfterOccasion = Math.max(0, Math.round((originalTotal - occasionDiscount) * 100) / 100);
   // Keep minimum ₹1.00 payable online so UPI QR, Bank Transfer, and Stripe amounts are always valid
   const maxRedeemable =
-    totalAfterOccasion >= LOYALTY_CONFIG.MIN_REDEEM_POINTS + 1
-      ? Math.max(0, Math.min(loyaltyPoints, Math.floor(totalAfterOccasion) - 1))
+    originalTotal >= LOYALTY_CONFIG.MIN_REDEEM_POINTS + 1
+      ? Math.max(0, Math.min(loyaltyPoints, Math.floor(originalTotal) - 1))
       : 0;
 
   useEffect(() => {
@@ -224,7 +182,7 @@ export const CheckoutPage: React.FC = () => {
   }, [maxRedeemable]);
 
   const pointsDiscount = pointsToRedeem * LOYALTY_CONFIG.POINT_VALUE_INR;
-  const finalTotal = Math.max(0, Math.round((totalAfterOccasion - pointsDiscount) * 100) / 100);
+  const finalTotal = Math.max(0, originalTotal - pointsDiscount);
   const pointsEarned = user ? calculatePointsEarned(finalTotal) : 0;
 
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -381,14 +339,6 @@ export const CheckoutPage: React.FC = () => {
                     {formatINR(confirmedItemsSubtotal)}
                   </span>
                 </div>
-                {confirmedOccasionDiscount > 0 && (
-                  <div className="flex justify-between text-xs text-burgundy font-semibold">
-                    <span>🎁 Special Occasion Surprise</span>
-                    <span className="font-sans font-bold tabular-nums">
-                      -{formatINR(confirmedOccasionDiscount)}
-                    </span>
-                  </div>
-                )}
                 {confirmedDiscount > 0 && (
                   <div className="flex justify-between text-xs text-emerald-700">
                     <span>Loyalty Points Discount</span>
@@ -542,25 +492,15 @@ export const CheckoutPage: React.FC = () => {
     submittingRef.current = true;
     setSubmitting(true);
     try {
-      // Re-fetch live payment & shipping settings + re-evaluate personalized offer server-side
-      const [liveSettings, liveShippingSettings, freshOfferQuote] = await Promise.all([
+      // Re-fetch live payment & shipping settings so totals and accounts are authoritative
+      const [liveSettings, liveShippingSettings] = await Promise.all([
         getPaymentSettings(),
         getShippingSettings(),
-        evaluateCheckoutOffer(items.map((it) => ({ id: it.id, quantity: it.quantity }))).catch(
-          () => null
-        ),
       ]);
       setPaymentSettings(liveSettings);
-      const activeOffer = freshOfferQuote?.applied ? freshOfferQuote : null;
-      setOccasionQuote(activeOffer);
-
       const liveQuote = resolveShippingQuote(subtotal, liveShippingSettings, form.zipCode);
       const liveOriginalTotal = subtotal;
-      const liveOccasionDiscount = activeOffer ? Math.max(0, Number(activeOffer.discountAmount || 0)) : 0;
-      const liveFinalTotal = Math.max(
-        0,
-        Math.round((liveOriginalTotal - liveOccasionDiscount - pointsDiscount) * 100) / 100
-      );
+      const liveFinalTotal = Math.max(0, liveOriginalTotal - pointsDiscount);
       const livePointsEarned = user ? calculatePointsEarned(liveFinalTotal) : 0;
 
       if (form.paymentMethod === 'UPI') {
@@ -659,8 +599,6 @@ export const CheckoutPage: React.FC = () => {
           deliveryTimeline: liveQuote.timeline,
           pointsRedeemed: pointsToRedeem,
           pointsDiscount,
-          ...(liveOccasionDiscount > 0 ? { occasionDiscount: liveOccasionDiscount } : {}),
-          ...(activeOffer?.primaryOfferId ? { occasionOfferId: activeOffer.primaryOfferId } : {}),
           pointsEarned: livePointsEarned,
           loyaltyProcessed: false,
           shipping: {
@@ -686,32 +624,14 @@ export const CheckoutPage: React.FC = () => {
           }),
         };
 
-        // Reserve the server-verified offer before writing the order; release if order creation fails
-        let reservedOffer = false;
-        if (activeOffer?.offerToken && liveOccasionDiscount > 0) {
-          await reserveCheckoutOffer({
-            offerToken: activeOffer.offerToken,
-            orderId: targetOrderId,
-            items: items.map((it) => ({ id: it.id, quantity: it.quantity })),
-          });
-          reservedOffer = true;
-        }
-
-        try {
-          const result = await submitOrderWithLoyaltyRedemption({
-            orderId: targetOrderId,
-            orderPayload,
-            userId: user.uid,
-            pointsRedeemed: pointsToRedeem,
-          });
-          targetOrderId = result.orderId;
-          actualRedeemed = result.actualRedeemed;
-        } catch (orderErr) {
-          if (reservedOffer) {
-            await releaseCheckoutOffer(targetOrderId, 'payment_failed');
-          }
-          throw orderErr;
-        }
+        const result = await submitOrderWithLoyaltyRedemption({
+          orderId: targetOrderId,
+          orderPayload,
+          userId: user.uid,
+          pointsRedeemed: pointsToRedeem,
+        });
+        targetOrderId = result.orderId;
+        actualRedeemed = result.actualRedeemed;
 
         if (form.paymentMethod === 'STRIPE') {
           createdStripeOrderRef.current = { orderId: targetOrderId, total: liveFinalTotal };
@@ -722,7 +642,6 @@ export const CheckoutPage: React.FC = () => {
       setConfirmedTotal(liveFinalTotal);
       setConfirmedItemsSubtotal(subtotal);
       setConfirmedDiscount(pointsDiscount);
-      setConfirmedOccasionDiscount(liveOccasionDiscount);
       setConfirmedMethod(form.paymentMethod);
       setConfirmedPaidTo(form.paymentMethod === 'UPI' ? upiTarget : undefined);
       setConfirmedUtr(trimmedUtr);
@@ -1710,41 +1629,12 @@ export const CheckoutPage: React.FC = () => {
             </div>
 
             <div className="space-y-3.5 pt-6 border-t border-gold-light">
-              {checkingOccasionOffer && (
-                <div className="p-2.5 rounded-xl bg-cream-dark/70 text-[11px] font-bold text-stone-600 flex items-center gap-2">
-                  <Loader2 className="w-3.5 h-3.5 animate-spin text-burgundy" />
-                  Checking for personalized surprises...
-                </div>
-              )}
-              {occasionQuote?.applied && occasionDiscount > 0 && (
-                <div className="p-3.5 rounded-2xl bg-gradient-to-r from-burgundy to-[#4a0e0e] text-white border border-gold/40 space-y-1 shadow-sm">
-                  <p className="text-xs font-black tracking-wide text-gold">
-                    {occasionQuote.badgeText || '🎁 Special Occasion Surprise Applied!'}
-                  </p>
-                  <p className="text-[11px] text-white/85">
-                    Your personalized savings of{' '}
-                    <strong className="font-sans text-gold tabular-nums">
-                      {formatINR(occasionDiscount)}
-                    </strong>{' '}
-                    have been automatically applied — no coupon code needed.
-                  </p>
-                </div>
-              )}
-
               <div className="flex justify-between text-sm">
                 <span className="font-bold text-text-main/70">Items Subtotal</span>
                 <span className="font-sans font-bold text-burgundy tabular-nums">
                   {formatINR(subtotal)}
                 </span>
               </div>
-              {occasionDiscount > 0 && (
-                <div className="flex justify-between text-sm text-burgundy">
-                  <span className="font-bold">🎁 Special Occasion Surprise</span>
-                  <span className="font-sans font-black tabular-nums">
-                    -{formatINR(occasionDiscount)}
-                  </span>
-                </div>
-              )}
               {pointsDiscount > 0 && (
                 <div className="flex justify-between text-sm text-emerald-700">
                   <span className="font-bold">Loyalty Points ({pointsToRedeem} pts)</span>

@@ -93,8 +93,6 @@
         "originalSubtotal": { "type": "number" },
         "pointsRedeemed": { "type": "number" },
         "pointsDiscount": { "type": "number" },
-        "occasionDiscount": { "type": "number" },
-        "occasionOfferId": { "type": "string", "maxLength": 128 },
         "pointsEarned": { "type": "number" },
         "loyaltyProcessed": { "type": "boolean" },
         "shipping": { "type": "object" },

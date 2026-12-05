@@ -132,8 +132,6 @@ export interface Order {
   codFee?: number;
   pointsRedeemed?: number;
   pointsDiscount?: number;
-  occasionDiscount?: number;
-  occasionOfferId?: string;
   pointsEarned?: number;
   loyaltyProcessed?: boolean;
   shipping: OrderShipping;

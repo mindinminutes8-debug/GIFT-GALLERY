@@ -15,7 +15,6 @@ import {
   Truck,
   User,
 } from 'lucide-react';
-import { MySpecialOccasionsSection } from '../components/MySpecialOccasionsSection';
 import { useAuth } from '../contexts/AuthContext';
 import { useCart } from '../contexts/CartContext';
 import { useNavigation } from '../contexts/NavigationContext';
@@ -195,9 +194,6 @@ export const ProfilePage: React.FC = () => {
           </div>
         </div>
       </div>
-
-      {/* My Special Occasions & Preferences */}
-      <MySpecialOccasionsSection />
 
       {/* Loyalty Rewards & History Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 sm:gap-8">

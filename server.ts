@@ -8,7 +8,6 @@ import { fileURLToPath } from 'url';
 import { GoogleGenAI, Type } from '@google/genai';
 import { createClient } from '@supabase/supabase-js';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { createMarketingRouter } from './server/marketingRoutes.ts';
 
 dotenv.config();
 
@@ -31,14 +30,7 @@ const PORT = useProductionStatic
     ? Number(process.env.PORT)
     : Number(process.env.DEFAULT_APP_PORT) || 3000;
 
-app.use(
-  express.json({
-    limit: '8mb',
-    verify: (req, _res, buf) => {
-      (req as Request & { rawBody?: Buffer }).rawBody = buf;
-    },
-  })
-);
+app.use(express.json({ limit: '8mb' }));
 
 // Global security headers (keep iframe embeddable inside AI Studio preview)
 app.use((_req, res, next) => {
@@ -2033,18 +2025,6 @@ app.patch(
       res.status(500).json({ error: message });
     }
   }
-);
-
-const marketingLimiter = createRateLimiter(90, 60_000);
-app.use(
-  '/api',
-  createMarketingRouter({
-    getSupabaseClient,
-    verifyFirebaseIdToken,
-    isVerifiedActiveAdmin,
-    requireTrustedOrigin,
-    rateLimiter: marketingLimiter,
-  })
 );
 
 interface ServerSeoSettings {

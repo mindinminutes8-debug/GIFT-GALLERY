@@ -292,7 +292,7 @@ service cloud.firestore {
         data.keys().hasOnly([
           'userId', 'userEmail', 'items', 'subtotal', 'originalSubtotal', 'shippingCharge',
           'distanceZone', 'distanceZoneLabel', 'deliveryTimeline',
-          'pointsRedeemed', 'pointsDiscount', 'occasionDiscount', 'occasionOfferId', 'pointsEarned',
+          'pointsRedeemed', 'pointsDiscount', 'pointsEarned',
           'loyaltyProcessed', 'shipping', 'paymentMethod', 'paidTo', 'paymentStatus', 'stripeSessionId',
           'utrNumber', 'paymentScreenshotUrl', 'paymentScreenshotId', 'orderNotes',
           'status', 'createdAt', 'updatedAt', 'deliveryDate'
@@ -312,8 +312,6 @@ service cloud.firestore {
         (!('deliveryTimeline' in data) || (data.deliveryTimeline is string && data.deliveryTimeline.size() <= 120)) &&
         (!('pointsRedeemed' in data) || (data.pointsRedeemed is int && data.pointsRedeemed >= 0 && data.pointsRedeemed <= 100000)) &&
         (!('pointsDiscount' in data) || (data.pointsDiscount is int && data.pointsDiscount >= 0 && data.pointsDiscount <= 100000)) &&
-        (!('occasionDiscount' in data) || (data.occasionDiscount is number && data.occasionDiscount >= 0 && data.occasionDiscount <= 1000000)) &&
-        (!('occasionOfferId' in data) || (data.occasionOfferId is string && data.occasionOfferId.size() <= 128)) &&
         (!('pointsEarned' in data) || (data.pointsEarned is int && data.pointsEarned >= 0 && data.pointsEarned <= 100000)) &&
         (
           !('pointsRedeemed' in data) ||

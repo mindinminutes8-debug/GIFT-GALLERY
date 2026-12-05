@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import React, { createContext, useContext, useEffect, useState } from 'react';
 import {
   onAuthStateChanged,
   signInWithPopup,
@@ -7,8 +7,6 @@ import {
 } from 'firebase/auth';
 import { doc, getDoc, onSnapshot, setDoc, updateDoc } from 'firebase/firestore';
 import { auth, db, googleProvider, isVerifiedAdminUser } from '../lib/firebase';
-import { fetchCustomerOccasionProfile } from '../services/occasionMarketingService';
-import type { CustomerOccasionProfile, CustomerSpecialDate } from '../types/marketing';
 import { UserProfile } from '../types/store';
 
 interface AuthContextValue {
@@ -21,12 +19,6 @@ interface AuthContextValue {
   signInWithGoogle: () => Promise<void>;
   logout: () => Promise<void>;
   isAdmin: boolean;
-  occasionProfile: CustomerOccasionProfile | null;
-  specialDates: CustomerSpecialDate[];
-  occasionSchemaReady: boolean;
-  occasionProfileLoading: boolean;
-  profileComplete: boolean;
-  refreshOccasionProfile: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
@@ -54,37 +46,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [lifetimePointsEarned, setLifetimePointsEarned] = useState(0);
   const [loading, setLoading] = useState(true);
 
-  const [occasionProfile, setOccasionProfile] = useState<CustomerOccasionProfile | null>(null);
-  const [specialDates, setSpecialDates] = useState<CustomerSpecialDate[]>([]);
-  const [occasionSchemaReady, setOccasionSchemaReady] = useState(false);
-  const [occasionProfileLoading, setOccasionProfileLoading] = useState(false);
-  const [profileComplete, setProfileComplete] = useState(true);
-
-  const refreshOccasionProfile = useCallback(async () => {
-    if (!auth.currentUser) {
-      setOccasionProfile(null);
-      setSpecialDates([]);
-      setOccasionSchemaReady(false);
-      setProfileComplete(true);
-      setOccasionProfileLoading(false);
-      return;
-    }
-    setOccasionProfileLoading(true);
-    try {
-      const res = await fetchCustomerOccasionProfile();
-      setOccasionSchemaReady(Boolean(res.schemaReady));
-      setOccasionProfile(res.profile || null);
-      setSpecialDates(res.specialDates || []);
-      setProfileComplete(res.schemaReady ? Boolean(res.profileComplete) : true);
-    } catch {
-      // Do not break existing storefront if marketing API or Supabase is not configured yet
-      setOccasionSchemaReady(false);
-      setProfileComplete(true);
-    } finally {
-      setOccasionProfileLoading(false);
-    }
-  }, []);
-
   useEffect(() => {
     let unsubProfile: (() => void) | undefined;
 
@@ -96,7 +57,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       if (fbUser) {
         setUser(fbUser);
-        void refreshOccasionProfile();
         const userRef = doc(db, 'users', fbUser.uid);
         const isAllowedAdmin = isVerifiedAdminUser(fbUser);
         const computedRole: 'admin' | 'user' = isAllowedAdmin ? 'admin' : 'user';
@@ -164,11 +124,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setUserRole(null);
         setLoyaltyPoints(0);
         setLifetimePointsEarned(0);
-        setOccasionProfile(null);
-        setSpecialDates([]);
-        setOccasionSchemaReady(false);
-        setProfileComplete(true);
-        setOccasionProfileLoading(false);
         setLoading(false);
       }
     });
@@ -177,7 +132,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       unsubAuth();
       if (unsubProfile) unsubProfile();
     };
-  }, [refreshOccasionProfile]);
+  }, []);
 
   const signInWithGoogle = async () => {
     try {
@@ -211,12 +166,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         signInWithGoogle,
         logout,
         isAdmin,
-        occasionProfile,
-        specialDates,
-        occasionSchemaReady,
-        occasionProfileLoading,
-        profileComplete,
-        refreshOccasionProfile,
       }}
     >
       {children}

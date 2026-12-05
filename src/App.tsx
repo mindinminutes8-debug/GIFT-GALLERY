@@ -6,7 +6,6 @@ import { CategoryStrip } from './components/CategoryStrip';
 import { DynamicSeoHead } from './components/DynamicSeoHead';
 import { Footer } from './components/Footer';
 import { Header } from './components/Header';
-import { MandatoryProfileModal } from './components/MandatoryProfileModal';
 import { MobileBottomNav } from './components/MobileBottomNav';
 import { SidebarDrawer } from './components/SidebarDrawer';
 import { ToastContainer } from './components/ToastContainer';
@@ -67,7 +66,6 @@ export default function App() {
                   <SidebarDrawer />
                   <CartDrawer />
                   <ToastContainer />
-                  <MandatoryProfileModal />
 
                   <main className="flex-1 w-full">
                     <Routes>

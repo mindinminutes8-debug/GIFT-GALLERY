@@ -23,7 +23,6 @@ import {
   Search,
   ShieldCheck,
   ShoppingBag,
-  Sparkles,
   Star,
   Tag,
   Trash2,
@@ -38,7 +37,6 @@ import { OrdersPanel } from '../components/admin/OrdersPanel';
 import { PaymentSettingsPanel } from '../components/admin/PaymentSettingsPanel';
 import { SeoSettingsPanel } from '../components/admin/SeoSettingsPanel';
 import { ShippingSettingsPanel } from '../components/admin/ShippingSettingsPanel';
-import { SmartOccasionMarketingPanel } from '../components/admin/SmartOccasionMarketingPanel';
 import { useToast } from '../contexts/ToastContext';
 import { CATEGORIES, OCCASIONS } from '../data/storeConfig';
 import { auth, db } from '../lib/firebase';
@@ -137,7 +135,6 @@ type AdminTab =
   | 'shipping'
   | 'orders'
   | 'appointments'
-  | 'marketing'
   | 'seo'
   | 'overview'
   | 'products'
@@ -234,7 +231,6 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ adminSession, onSignedO
     'shipping',
     'orders',
     'appointments',
-    'marketing',
     'seo',
     'overview',
     'products',
@@ -808,11 +804,6 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ adminSession, onSignedO
       id: 'appointments' as const,
       icon: Calendar,
       label: 'Appointments',
-    },
-    {
-      id: 'marketing' as const,
-      icon: Sparkles,
-      label: 'Smart Occasion Marketing',
     },
   ];
 
@@ -1763,17 +1754,6 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ adminSession, onSignedO
               exit={{ opacity: 0, y: -12 }}
             >
               <OrdersPanel orders={orders} onReload={loadOrders} />
-            </motion.div>
-          )}
-
-          {activeTab === 'marketing' && (
-            <motion.div
-              key="marketing"
-              initial={{ opacity: 0, y: 12 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -12 }}
-            >
-              <SmartOccasionMarketingPanel />
             </motion.div>
           )}
 

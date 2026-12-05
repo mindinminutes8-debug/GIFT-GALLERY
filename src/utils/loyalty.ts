@@ -20,7 +20,6 @@ export const LOYALTY_CONFIG = {
 export function calculateOrderTotal(order: {
   items?: Array<{ price?: number; quantity?: number }>;
   pointsDiscount?: number;
-  occasionDiscount?: number;
 }): number {
   const itemsSum = (order.items || []).reduce((sum, item) => {
     const price = Number(item?.price);
@@ -30,9 +29,8 @@ export function calculateOrderTotal(order: {
     }
     return sum + price * qty;
   }, 0);
-  const pointsDisc = Math.max(0, Number(order.pointsDiscount) || 0);
-  const occasionDisc = Math.max(0, Number(order.occasionDiscount) || 0);
-  return Math.max(0, Math.round((itemsSum - pointsDisc - occasionDisc) * 100) / 100);
+  const discount = Math.max(0, Number(order.pointsDiscount) || 0);
+  return Math.max(0, Math.round((itemsSum - discount) * 100) / 100);
 }
 
 export function calculatePointsEarned(amountInr: number): number {
@@ -168,7 +166,6 @@ export async function awardOrderEarnedPoints(
       const calculatedTotal = calculateOrderTotal({
         items: Array.isArray(latestOrder?.items) ? latestOrder.items : order.items,
         pointsDiscount: Number(latestOrder?.pointsDiscount ?? order.pointsDiscount ?? 0),
-        occasionDiscount: Number(latestOrder?.occasionDiscount ?? order.occasionDiscount ?? 0),
       });
       const pointsToAward = calculatePointsEarned(calculatedTotal);
       const now = new Date().toISOString();
