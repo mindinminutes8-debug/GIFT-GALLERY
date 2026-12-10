@@ -1,5 +1,6 @@
 import { collection, doc, getDocs, query, setDoc, where } from 'firebase/firestore';
 import * as XLSX from 'xlsx';
+import { CATALOG_ADDITIONS } from '../data/catalogAdditions';
 import { CATEGORIES } from '../data/storeConfig';
 import { auth, db } from '../lib/firebase';
 import { getSupabaseClient, getSupabaseProjectUrl } from '../lib/supabase';
@@ -172,6 +173,18 @@ async function fetchProductByIdViaApi(
   return null;
 }
 
+function mergeCatalogAdditions(supabaseProducts: Product[], activeOnly: boolean): Product[] {
+  const existingIds = new Set(supabaseProducts.map((p) => p.id));
+  const existingSkus = new Set(supabaseProducts.map((p) => p.skuNormalized).filter(Boolean));
+  const extras = CATALOG_ADDITIONS.filter((item) => {
+    if (activeOnly && item.status !== 'active') return false;
+    if (existingIds.has(item.id)) return false;
+    if (item.skuNormalized && existingSkus.has(item.skuNormalized)) return false;
+    return true;
+  });
+  return [...extras, ...supabaseProducts];
+}
+
 export async function fetchActiveProductsFromSupabase(): Promise<Product[]> {
   let rows: SupabaseProductRow[] = [];
   let triedApiFallback = false;
@@ -214,9 +227,11 @@ export async function fetchActiveProductsFromSupabase(): Promise<Product[]> {
     }
   }
 
-  return rows
+  const mapped = rows
     .map((row) => mapSupabaseProduct(row))
     .filter((p) => p.categorySlug !== 'flowers-cakes');
+
+  return mergeCatalogAdditions(mapped, true);
 }
 
 export async function fetchProductByIdFromSupabase(
@@ -238,11 +253,22 @@ export async function fetchProductByIdFromSupabase(
     });
     if (isSupabasePermissionError(error)) {
       const fallbackRow = await fetchProductByIdViaApi(id, includeInactive);
-      return fallbackRow ? mapSupabaseProduct(fallbackRow) : null;
+      if (fallbackRow) return mapSupabaseProduct(fallbackRow);
+      return (
+        CATALOG_ADDITIONS.find(
+          (item) => item.id === id && (includeInactive || item.status === 'active')
+        ) || null
+      );
     }
     throw new Error(error.message || 'Failed to load product details from Supabase.');
   }
-  if (!data) return null;
+  if (!data) {
+    return (
+      CATALOG_ADDITIONS.find(
+        (item) => item.id === id && (includeInactive || item.status === 'active')
+      ) || null
+    );
+  }
   return mapSupabaseProduct(data as SupabaseProductRow);
 }
 
@@ -581,9 +607,11 @@ export async function fetchAllProductsFromSupabase(): Promise<Product[]> {
     throw formatSupabaseProductWriteError(error, 'load products');
   }
 
-  return ((data || []) as SupabaseProductRow[])
+  const mapped = ((data || []) as SupabaseProductRow[])
     .map((row) => mapSupabaseProduct(row))
     .filter((p) => p.categorySlug !== 'flowers-cakes');
+
+  return mergeCatalogAdditions(mapped, false);
 }
 
 export function subscribeAllProducts(
