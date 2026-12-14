@@ -43,13 +43,27 @@ export const CategoryPage: React.FC = () => {
     const unsub = subscribeActiveProducts(
       (list) => {
         const filtered = list.filter((p) => {
-          if (categorySlug === 'personalized' && !subcategorySlug) {
-            if (p.categorySlug !== 'personalized' && !p.isPersonalized) return false;
-          } else if (categorySlug && p.categorySlug !== categorySlug) {
-            return false;
+          if (!categorySlug) return true;
+
+          const matchesPrimaryCategory =
+            categorySlug === 'personalized' && !subcategorySlug
+              ? p.categorySlug === 'personalized' || Boolean(p.isPersonalized)
+              : p.categorySlug === categorySlug;
+          const matchesPrimarySub =
+            !subcategorySlug || matchingSubSlugs.has(p.subcategorySlug || '');
+          if (matchesPrimaryCategory && matchesPrimarySub) {
+            return true;
           }
-          if (subcategorySlug && !matchingSubSlugs.has(p.subcategorySlug || '')) return false;
-          return true;
+
+          if (p.additionalCategories && p.additionalCategories.length > 0) {
+            return p.additionalCategories.some((extra) => {
+              if (extra.categorySlug !== categorySlug) return false;
+              if (!subcategorySlug) return true;
+              return matchingSubSlugs.has(extra.subcategorySlug || '');
+            });
+          }
+
+          return false;
         });
         setProducts(filtered);
         setFetchError(null);

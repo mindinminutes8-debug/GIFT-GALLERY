@@ -113,6 +113,9 @@ export const CATEGORIES: Category[] = [
       'Inspire young readers, artists, and writers with story books, drawing kits, and fine stationery.',
     subcategories: [
       { name: 'Story Books', slug: 'story-books' },
+      { name: 'Reading & Fiction Series', slug: 'reading-fiction' },
+      { name: 'Self-Help & Bestsellers', slug: 'self-help-books' },
+      { name: 'Word Puzzles & Activity Books', slug: 'puzzle-activity-books' },
       { name: 'Pencils', slug: 'pencils' },
       { name: 'Sketch Pens', slug: 'sketch-pens' },
       { name: 'Oil Pastels', slug: 'oil-pastels' },
@@ -184,6 +187,7 @@ export const CATEGORIES: Category[] = [
     image: '/assets/images/category_baby_shower_1794042666833.jpg',
     description: 'Gentle, delightful presents for newborns, baby showers, and growing kids.',
     subcategories: [
+      { name: "Kids' Story & Reading Books", slug: 'kids-books' },
       { name: 'Baby Shower Hampers', slug: 'baby-shower' },
       { name: 'Plush Soft Toys', slug: 'soft-toys' },
       { name: 'Educational Toys', slug: 'educational-games' },

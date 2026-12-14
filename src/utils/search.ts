@@ -19,13 +19,22 @@ export function matchesCategoryFilter(product: Product, selectedCategory: string
     return true;
   }
 
+  const extraSlugs = (product.additionalCategories || []).map((c) =>
+    (c.categorySlug || '').trim().toLowerCase()
+  );
+  if (extraSlugs.includes(target)) {
+    return true;
+  }
+
   const matchedConfigCategory = CATEGORIES.find(
     (c) => c.slug.toLowerCase() === target || c.name.toLowerCase() === target
   );
   if (matchedConfigCategory) {
+    const configSlug = matchedConfigCategory.slug.toLowerCase();
     if (
-      productSlug === matchedConfigCategory.slug.toLowerCase() ||
-      productCategory === matchedConfigCategory.name.toLowerCase()
+      productSlug === configSlug ||
+      productCategory === matchedConfigCategory.name.toLowerCase() ||
+      extraSlugs.includes(configSlug)
     ) {
       return true;
     }
@@ -45,6 +54,21 @@ export function buildProductSearchText(product: Product): string {
     (sub) => sub.slug.toLowerCase() === (product.subcategorySlug || '').toLowerCase()
   );
 
+  const extraCategoryTerms = (product.additionalCategories || []).flatMap((extra) => {
+    const cfgCat = CATEGORIES.find(
+      (c) => c.slug.toLowerCase() === (extra.categorySlug || '').toLowerCase()
+    );
+    const cfgSub = cfgCat?.subcategories?.find(
+      (s) => s.slug.toLowerCase() === (extra.subcategorySlug || '').toLowerCase()
+    );
+    return [
+      extra.categorySlug || '',
+      extra.subcategorySlug || '',
+      cfgCat?.name || '',
+      cfgSub?.name || '',
+    ];
+  });
+
   const specValues = product.specifications
     ? Object.entries(product.specifications).flatMap(([k, v]) => [k, v])
     : [];
@@ -57,6 +81,7 @@ export function buildProductSearchText(product: Product): string {
     product.subcategorySlug || '',
     matchedCategory?.name || '',
     matchedSubcategory?.name || '',
+    ...extraCategoryTerms,
     product.description || '',
     ...(product.occasion || []),
     ...(product.tags || []),
