@@ -15,11 +15,14 @@ export function calculateShippingCharge(_itemsSubtotal: number): number {
 }
 
 export function formatINR(amount: number): string {
+  const safeAmount = Number(amount) || 0;
+  const hasFraction = Math.abs(safeAmount - Math.round(safeAmount)) > 0.001;
   return new Intl.NumberFormat('en-IN', {
     style: 'currency',
     currency: 'INR',
-    maximumFractionDigits: 0,
-  }).format(amount);
+    minimumFractionDigits: hasFraction ? 2 : 0,
+    maximumFractionDigits: hasFraction ? 2 : 0,
+  }).format(safeAmount);
 }
 
 export function normalizeAssetPath(path?: string): string {
