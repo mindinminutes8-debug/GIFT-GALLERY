@@ -50,15 +50,23 @@ export interface CartItem extends Product {
   giftWrap?: boolean;
 }
 
-export type OrderStatus = 'pending' | 'confirmed' | 'shipped' | 'delivered' | 'cancelled';
+export type OrderStatus =
+  | 'pending'
+  | 'confirmed'
+  | 'packed'
+  | 'shipped'
+  | 'out_for_delivery'
+  | 'delivered'
+  | 'cancelled';
 
-export type PaymentMethodType = 'UPI' | 'BANK_TRANSFER' | 'STRIPE';
+export type PaymentMethodType = 'UPI' | 'COD' | 'BANK_TRANSFER' | 'STRIPE';
 export type PaymentVerificationStatus =
   | 'pending'
   | 'pending_verification'
   | 'paid'
   | 'rejected'
-  | 'failed';
+  | 'failed'
+  | 'refunded';
 
 export interface PaymentSettings {
   payeeName: string;
@@ -120,6 +128,19 @@ export interface OrderShipping {
   email: string;
 }
 
+export interface OrderStatusHistoryItem {
+  id: string;
+  previousStatus?: string | null;
+  newStatus: OrderStatus;
+  note: string;
+  courierName?: string;
+  trackingNumber?: string;
+  location?: string;
+  changedBy?: string;
+  changedByRole?: 'system' | 'admin' | 'customer';
+  createdAt: string;
+}
+
 export interface Order {
   id: string;
   userId: string;
@@ -137,9 +158,12 @@ export interface Order {
   pointsEarned?: number;
   loyaltyProcessed?: boolean;
   shipping: OrderShipping;
+  shippingState?: string;
   paymentMethod: PaymentMethodType;
   paidTo?: 'primary' | 'alternate';
+  upiIdPaidTo?: string;
   paymentStatus?: PaymentVerificationStatus;
+  codCollectedAmount?: number;
   stripeSessionId?: string;
   utrNumber?: string;
   paymentScreenshotUrl?: string;
@@ -147,9 +171,16 @@ export interface Order {
   adminPaymentNote?: string;
   orderNotes?: string;
   status: OrderStatus;
+  courierName?: string;
+  trackingNumber?: string;
   createdAt: string;
   updatedAt?: string;
   deliveryDate?: string;
+  deliveredAt?: string;
+  statusHistory?: OrderStatusHistoryItem[];
+  source?: 'firestore' | 'supabase';
+  orderNumber?: string;
+  paymentId?: string;
 }
 
 export interface LoyaltyTransaction {

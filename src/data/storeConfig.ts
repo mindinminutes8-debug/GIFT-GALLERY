@@ -69,8 +69,8 @@ export const STORE_INFO = {
   },
   announcements: [
     '✨ Free Premium Gift Wrapping on orders above ₹1,999',
-    '🚚 Express Delivery Across India • Based in Mumbai',
-    '⚡ Instant UPI, Bank Transfer & Card Payments Available',
+    '🚚 Free Pan-India Delivery on All Orders • Based in Mumbai',
+    '💳 Pay by Cash on Delivery (COD) or UPI • No Card Fees',
     '🎁 100% Handcrafted & Verified Artisan Quality',
   ],
 };

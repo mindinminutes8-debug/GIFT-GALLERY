@@ -5,6 +5,10 @@ import { STORE_INFO } from '../data/storeConfig';
 
 const FAQS = [
   {
+    q: 'What payment methods do you accept and is delivery free?',
+    a: 'Pay by Cash on Delivery or UPI. Delivery is free across India on all orders. For UPI, pay the exact order amount and enter the UTR (transaction reference) number to complete your order.',
+  },
+  {
     q: 'Do you provide complimentary gift wrapping and personalized cards?',
     a: 'Yes! Complimentary signature gift wrapping is included free on all orders above ₹1,999. For every gift order, you can also attach a custom message card written in elegant calligraphy.',
   },

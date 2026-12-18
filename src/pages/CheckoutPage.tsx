@@ -6,11 +6,10 @@ import {
   ArrowLeft,
   ArrowRight,
   Award,
-  Building2,
+  Banknote,
   CheckCircle2,
   Clock,
   Copy,
-  CreditCard,
   Image as ImageIcon,
   Info,
   Loader2,
@@ -20,52 +19,49 @@ import {
   Smartphone,
   Sparkles,
   Trash2,
+  Truck,
   Upload,
 } from 'lucide-react';
-import { collection, doc } from 'firebase/firestore';
 import { QRCodeSVG } from 'qrcode.react';
 import { useAuth } from '../contexts/AuthContext';
 import { useCart } from '../contexts/CartContext';
 import { useToast } from '../contexts/ToastContext';
 import { STORE_INFO } from '../data/storeConfig';
-import { db } from '../lib/firebase';
 import {
   buildUpiDeepLink,
   copyToClipboardSafely,
-  DEFAULT_PAYMENT_SETTINGS,
-  getPaymentSettings,
-  isBankTransferConfigured,
   MAX_PROOF_SIZE_BYTES,
-  subscribePaymentSettings,
   UPI_ID_REGEX,
   uploadPaymentScreenshot,
   validateUpiId,
   validateUtrNumber,
 } from '../services/paymentService';
-import { fetchProductByIdFromSupabase } from '../services/productService';
 import {
-  getShippingSettings,
-  useShippingConfig,
-} from '../services/shippingService';
-import { PaymentMethodType, PaymentSettings } from '../types/store';
-import {
-  extractErrorMessage,
-  formatINR,
-} from '../utils/formatters';
-import {
-  cleanPincode,
-  isValidIndianPincode,
-  resolveShippingQuote,
-} from '../utils/shipping';
-import {
-  calculatePointsEarned,
-  LOYALTY_CONFIG,
-  submitOrderWithLoyaltyRedemption,
-} from '../utils/loyalty';
+  fetchCustomerProfile,
+  fetchStorePaymentSettings,
+  placeSecureOrder,
+  SecureCheckoutOrderResponse,
+  StorePaymentSettingsRow,
+} from '../services/supabaseApiService';
+import { extractErrorMessage, formatINR } from '../utils/formatters';
+import { LOYALTY_CONFIG } from '../utils/loyalty';
+import { cleanPincode, isValidIndianPincode } from '../utils/shipping';
+
+const DEFAULT_STORE_PAYMENT_SETTINGS: StorePaymentSettingsRow = {
+  id: 'default',
+  payee_name: STORE_INFO.storeName,
+  primary_upi_id: '',
+  secondary_upi_id: '',
+  secondary_payee_name: '',
+  qr_image_url: '',
+  instructions: '',
+  enable_upi: false,
+  enable_cod: true,
+};
 
 export const CheckoutPage: React.FC = () => {
   const { items, subtotal, clearCart, refreshCart } = useCart();
-  const { user, loyaltyPoints, signInWithGoogle } = useAuth();
+  const { user, signInWithGoogle } = useAuth();
   const { showToast } = useToast();
 
   useEffect(() => {
@@ -75,66 +71,114 @@ export const CheckoutPage: React.FC = () => {
   const [step, setStep] = useState<'shipping' | 'payment' | 'confirmation'>('shipping');
   const [submitting, setSubmitting] = useState(false);
   const submittingRef = useRef(false);
-  const [draftOrderId, setDraftOrderId] = useState<string>(() => doc(collection(db, 'orders')).id);
-  const createdStripeOrderRef = useRef<{ orderId: string; total: number } | null>(null);
-  const [orderId, setOrderId] = useState('');
-  const [confirmedTotal, setConfirmedTotal] = useState(0);
-  const [confirmedItemsSubtotal, setConfirmedItemsSubtotal] = useState(0);
-  const [confirmedDiscount, setConfirmedDiscount] = useState(0);
-  const [confirmedMethod, setConfirmedMethod] = useState<PaymentMethodType>('STRIPE');
+
+  const [confirmedOrder, setConfirmedOrder] = useState<SecureCheckoutOrderResponse | null>(null);
   const [confirmedPaidTo, setConfirmedPaidTo] = useState<'primary' | 'alternate' | undefined>(
     undefined
   );
   const [confirmedUtr, setConfirmedUtr] = useState('');
   const [upiTarget, setUpiTarget] = useState<'primary' | 'alternate'>('primary');
 
-  const [paymentSettings, setPaymentSettings] = useState<PaymentSettings>(DEFAULT_PAYMENT_SETTINGS);
-  const { settings: shippingSettings, pincode: savedPincode, updatePincode } = useShippingConfig();
+  const [paymentSettings, setPaymentSettings] = useState<StorePaymentSettingsRow>(
+    DEFAULT_STORE_PAYMENT_SETTINGS
+  );
+  const [loadingPaymentSettings, setLoadingPaymentSettings] = useState(true);
+
+  const [availableLoyaltyPoints, setAvailableLoyaltyPoints] = useState(0);
+  const [loadingLoyalty, setLoadingLoyalty] = useState(false);
+  const [pointsToRedeem, setPointsToRedeem] = useState(0);
+
   const [utrNumber, setUtrNumber] = useState('');
   const [screenshotFile, setScreenshotFile] = useState<File | null>(null);
   const [screenshotPreview, setScreenshotPreview] = useState('');
   const [uploadingScreenshot, setUploadingScreenshot] = useState(false);
-
-  const [pointsToRedeem, setPointsToRedeem] = useState(0);
-  const [loyaltySummary, setLoyaltySummary] = useState({ redeemed: 0, earned: 0 });
 
   const [form, setForm] = useState({
     fullName: user?.displayName || '',
     email: user?.email || '',
     address: '',
     city: '',
-    zipCode: savedPincode || '',
+    state: '',
+    zipCode: '',
     phone: '',
-    paymentMethod: 'UPI' as PaymentMethodType,
+    orderNotes: '',
+    paymentMethod: 'COD' as 'COD' | 'UPI',
   });
 
   useEffect(() => {
-    const unsub = subscribePaymentSettings(
-      (settings) => setPaymentSettings(settings),
-      () => {
-        // Fallback to defaults silently if network hiccups
-      }
-    );
-    return () => unsub();
+    let cancelled = false;
+    setLoadingPaymentSettings(true);
+    fetchStorePaymentSettings()
+      .then((settings) => {
+        if (!cancelled && settings) {
+          setPaymentSettings(settings);
+        }
+      })
+      .catch(() => {
+        // Keep safe default (COD enabled) if payment settings fail to load transiently
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingPaymentSettings(false);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   useEffect(() => {
-    if (user) {
-      setForm((prev) => ({
-        ...prev,
-        fullName: prev.fullName || user.displayName || '',
-        email: prev.email || user.email || '',
-      }));
+    if (!user) {
+      setAvailableLoyaltyPoints(0);
+      setPointsToRedeem(0);
+      return;
     }
+
+    setForm((prev) => ({
+      ...prev,
+      fullName: prev.fullName || user.displayName || '',
+      email: prev.email || user.email || '',
+    }));
+
+    let cancelled = false;
+    setLoadingLoyalty(true);
+    fetchCustomerProfile()
+      .then((profile) => {
+        if (cancelled) return;
+        setAvailableLoyaltyPoints(Math.max(0, Math.floor(Number(profile.loyaltyPoints) || 0)));
+        setForm((prev) => ({
+          ...prev,
+          fullName: prev.fullName || profile.fullName || user.displayName || '',
+          phone: prev.phone || profile.phone || '',
+          address: prev.address || profile.addressLine || '',
+          city: prev.city || profile.city || '',
+          state: prev.state || profile.state || '',
+          zipCode: prev.zipCode || profile.pincode || '',
+        }));
+      })
+      .catch(() => {
+        if (!cancelled) setAvailableLoyaltyPoints(0);
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingLoyalty(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
   }, [user]);
 
-  const enabledMethods = useMemo<PaymentMethodType[]>(() => {
-    const list: PaymentMethodType[] = [];
-    if (paymentSettings.enableUpi) list.push('UPI');
-    if (paymentSettings.enableBankTransfer) list.push('BANK_TRANSFER');
-    if (paymentSettings.enableStripe) list.push('STRIPE');
+  const primaryUpiId = (paymentSettings.primary_upi_id || '').trim();
+  const secondaryUpiId = (paymentSettings.secondary_upi_id || '').trim();
+  const hasValidPrimaryUpi = !validateUpiId(primaryUpiId);
+  const hasValidSecondaryUpi = Boolean(secondaryUpiId && UPI_ID_REGEX.test(secondaryUpiId));
+  const isUpiEnabled = Boolean(paymentSettings.enable_upi && hasValidPrimaryUpi);
+  const isCodEnabled = Boolean(paymentSettings.enable_cod);
+
+  const enabledMethods = useMemo<Array<'COD' | 'UPI'>>(() => {
+    const list: Array<'COD' | 'UPI'> = [];
+    if (isUpiEnabled) list.push('UPI');
+    if (isCodEnabled) list.push('COD');
     return list;
-  }, [paymentSettings]);
+  }, [isUpiEnabled, isCodEnabled]);
 
   useEffect(() => {
     if (enabledMethods.length > 0 && !enabledMethods.includes(form.paymentMethod)) {
@@ -142,11 +186,6 @@ export const CheckoutPage: React.FC = () => {
       setUpiTarget('primary');
     }
   }, [enabledMethods, form.paymentMethod]);
-
-  const trimmedSecondaryUpi = (paymentSettings.secondaryUpiId || '').trim();
-  const hasValidSecondaryUpi = Boolean(
-    trimmedSecondaryUpi && UPI_ID_REGEX.test(trimmedSecondaryUpi)
-  );
 
   useEffect(() => {
     if (upiTarget === 'alternate' && !hasValidSecondaryUpi) {
@@ -162,15 +201,10 @@ export const CheckoutPage: React.FC = () => {
     };
   }, [screenshotPreview]);
 
-  const shippingQuote = useMemo(
-    () => resolveShippingQuote(subtotal, shippingSettings, form.zipCode || savedPincode),
-    [subtotal, shippingSettings, form.zipCode, savedPincode]
-  );
-  const originalTotal = subtotal;
-  // Keep minimum ₹1.00 payable online so UPI QR, Bank Transfer, and Stripe amounts are always valid
+  // Keep minimum ₹1.00 payable so UPI QR & order totals remain valid; server recalculates authoritatively
   const maxRedeemable =
-    originalTotal >= LOYALTY_CONFIG.MIN_REDEEM_POINTS + 1
-      ? Math.max(0, Math.min(loyaltyPoints, Math.floor(originalTotal) - 1))
+    subtotal >= LOYALTY_CONFIG.MIN_REDEEM_POINTS + 1
+      ? Math.max(0, Math.min(availableLoyaltyPoints, Math.floor(subtotal) - 1))
       : 0;
 
   useEffect(() => {
@@ -181,18 +215,17 @@ export const CheckoutPage: React.FC = () => {
     });
   }, [maxRedeemable]);
 
-  const pointsDiscount = pointsToRedeem * LOYALTY_CONFIG.POINT_VALUE_INR;
-  const finalTotal = Math.max(0, originalTotal - pointsDiscount);
-  const pointsEarned = user ? calculatePointsEarned(finalTotal) : 0;
+  const estimatedDiscount = pointsToRedeem * LOYALTY_CONFIG.POINT_VALUE_INR;
+  const estimatedTotal = Math.max(0, subtotal - estimatedDiscount);
+  const estimatedPointsEarned = user ? Math.floor(estimatedTotal / 100) : 0;
 
-  const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleInputChange = (
+    e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>
+  ) => {
     const { name, value } = e.target;
     if (name === 'zipCode') {
       const cleaned = cleanPincode(value);
       setForm((prev) => ({ ...prev, zipCode: cleaned }));
-      if (isValidIndianPincode(cleaned)) {
-        updatePincode(cleaned);
-      }
       return;
     }
     setForm((prev) => ({ ...prev, [name]: value }));
@@ -238,19 +271,19 @@ export const CheckoutPage: React.FC = () => {
   };
 
   const validateShipping = () => {
-    if (!form.fullName.trim()) {
-      showToast('Please enter recipient full name', 'error');
+    if (form.fullName.trim().length < 2) {
+      showToast('Please enter recipient full name (at least 2 characters)', 'error');
       return false;
     }
     if (!form.email.trim() || !form.email.includes('@')) {
       showToast('Please enter a valid email address', 'error');
       return false;
     }
-    if (!form.address.trim()) {
-      showToast('Please enter street delivery address', 'error');
+    if (form.address.trim().length < 4) {
+      showToast('Please enter street delivery address (at least 4 characters)', 'error');
       return false;
     }
-    if (!form.city.trim()) {
+    if (form.city.trim().length < 2) {
       showToast('Please enter delivery city', 'error');
       return false;
     }
@@ -277,8 +310,8 @@ export const CheckoutPage: React.FC = () => {
     );
   }
 
-  if (step === 'confirmation') {
-    const isVerificationOrder = confirmedMethod === 'UPI' || confirmedMethod === 'BANK_TRANSFER';
+  if (step === 'confirmation' && confirmedOrder) {
+    const isUpiVerification = confirmedOrder.paymentMethod === 'UPI';
 
     return (
       <div className="min-h-screen bg-cream py-12 sm:py-20">
@@ -290,12 +323,12 @@ export const CheckoutPage: React.FC = () => {
           >
             <div
               className={`w-24 h-24 rounded-full flex items-center justify-center mx-auto border-2 ${
-                isVerificationOrder
+                isUpiVerification
                   ? 'bg-amber-50 text-amber-600 border-amber-200'
                   : 'bg-emerald-50 text-emerald-600 border-emerald-200'
               }`}
             >
-              {isVerificationOrder ? (
+              {isUpiVerification ? (
                 <Clock className="w-12 h-12" />
               ) : (
                 <CheckCircle2 className="w-12 h-12" />
@@ -305,55 +338,94 @@ export const CheckoutPage: React.FC = () => {
             <div className="space-y-2">
               <span
                 className={`inline-block px-3.5 py-1 rounded-full text-xs font-black uppercase tracking-widest ${
-                  isVerificationOrder
+                  isUpiVerification
                     ? 'bg-amber-100 text-amber-800 border border-amber-200'
                     : 'bg-gold/20 text-burgundy'
                 }`}
               >
-                {isVerificationOrder ? 'Pending verification' : 'Order Confirmed'}
+                {isUpiVerification ? 'Pending verification' : 'Order Confirmed (COD)'}
               </span>
               <h1 className="text-3xl sm:text-5xl font-serif font-black text-burgundy">
-                {isVerificationOrder ? 'Payment Submitted!' : 'Thank You for Gifting!'}
+                {isUpiVerification ? 'Payment Submitted!' : 'Thank You for Gifting!'}
               </h1>
               <p className="text-sm sm:text-base text-stone-600 max-w-lg mx-auto">
-                {isVerificationOrder ? (
+                {isUpiVerification ? (
                   <>
-                    Your order <strong className="font-mono text-burgundy">#{orderId}</strong> has
-                    been saved with status <strong>Pending verification</strong>. We will verify UTR{' '}
-                    <strong className="font-mono text-burgundy">{confirmedUtr}</strong> shortly.
+                    Your order{' '}
+                    <strong className="font-mono text-burgundy">
+                      #{confirmedOrder.orderNumber}
+                    </strong>{' '}
+                    has been saved with status <strong>Pending verification</strong>. We will verify
+                    UTR <strong className="font-mono text-burgundy">{confirmedUtr}</strong> shortly.
                   </>
                 ) : (
                   <>
-                    Your order <strong className="font-mono text-burgundy">#{orderId}</strong> has
-                    been received and is being prepared at our Andheri East, Mumbai studio.
+                    Your Cash on Delivery order{' '}
+                    <strong className="font-mono text-burgundy">
+                      #{confirmedOrder.orderNumber}
+                    </strong>{' '}
+                    has been received and is being prepared at our Andheri East, Mumbai studio.
                   </>
                 )}
               </p>
             </div>
 
-            <div className="bg-cream-dark rounded-2xl p-5 sm:p-6 border border-gold-light/60 text-left space-y-3 text-xs sm:text-sm">
+            <div className="bg-cream-dark rounded-2xl p-5 sm:p-6 border border-gold-light/60 text-left space-y-4 text-xs sm:text-sm">
+              {Array.isArray(confirmedOrder.items) && confirmedOrder.items.length > 0 && (
+                <div className="space-y-2 pb-3 border-b border-gold-light/40">
+                  <p className="text-[10px] font-black uppercase tracking-wider text-stone-500">
+                    Confirmed Items
+                  </p>
+                  {confirmedOrder.items.map((item) => (
+                    <div
+                      key={item.productId}
+                      className="flex items-center justify-between gap-2 text-xs"
+                    >
+                      <span className="text-stone-700 font-medium truncate">
+                        {item.productName} × {item.quantity}
+                      </span>
+                      <span className="font-sans font-bold text-burgundy tabular-nums shrink-0">
+                        {formatINR(item.lineTotal)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+
               <div className="space-y-1.5 pb-3 border-b border-gold-light/40">
                 <div className="flex justify-between text-xs text-stone-600">
                   <span>Items Subtotal</span>
                   <span className="font-sans font-bold text-burgundy tabular-nums">
-                    {formatINR(confirmedItemsSubtotal)}
+                    {formatINR(confirmedOrder.subtotalAmount)}
                   </span>
                 </div>
-                {confirmedDiscount > 0 && (
+                <div className="flex justify-between text-xs text-stone-600">
+                  <span>Delivery Charges</span>
+                  <span className="font-sans font-bold text-emerald-700 tabular-nums">
+                    {confirmedOrder.shippingCharge === 0
+                      ? 'FREE (₹0)'
+                      : formatINR(confirmedOrder.shippingCharge)}
+                  </span>
+                </div>
+                {confirmedOrder.discountAmount > 0 && (
                   <div className="flex justify-between text-xs text-emerald-700">
                     <span>Loyalty Points Discount</span>
                     <span className="font-sans font-bold tabular-nums">
-                      -{formatINR(confirmedDiscount)}
+                      -{formatINR(confirmedOrder.discountAmount)}
                     </span>
                   </div>
                 )}
               </div>
+
               <div className="flex justify-between pb-2.5 border-b border-gold-light/40">
-                <span className="font-bold uppercase tracking-wider text-stone-500">Total Amount</span>
+                <span className="font-bold uppercase tracking-wider text-stone-500">
+                  {confirmedOrder.paymentMethod === 'COD' ? 'Payable on Delivery' : 'Total Paid'}
+                </span>
                 <span className="font-sans font-black text-xl text-burgundy tabular-nums">
-                  {formatINR(confirmedTotal)}
+                  {formatINR(confirmedOrder.totalAmount)}
                 </span>
               </div>
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <span className="text-[10px] font-bold uppercase tracking-wider text-stone-500 block">
@@ -366,13 +438,11 @@ export const CheckoutPage: React.FC = () => {
                     Payment Method
                   </span>
                   <p className="font-bold text-burgundy">
-                    {confirmedMethod === 'BANK_TRANSFER'
-                      ? 'Bank Transfer'
-                      : confirmedMethod === 'UPI'
-                        ? confirmedPaidTo === 'alternate'
-                          ? 'UPI (Alternate UPI)'
-                          : 'UPI (Primary UPI)'
-                        : confirmedMethod}
+                    {confirmedOrder.paymentMethod === 'COD'
+                      ? 'Cash on Delivery (COD)'
+                      : confirmedPaidTo === 'alternate'
+                        ? 'UPI (Alternate UPI)'
+                        : 'UPI (Primary UPI)'}
                   </p>
                 </div>
                 {confirmedUtr && (
@@ -386,7 +456,7 @@ export const CheckoutPage: React.FC = () => {
               </div>
             </div>
 
-            {(loyaltySummary.earned > 0 || loyaltySummary.redeemed > 0) && (
+            {(confirmedOrder.pointsEarned > 0 || confirmedOrder.pointsRedeemed > 0) && (
               <div className="p-4 rounded-2xl bg-gradient-to-r from-burgundy to-[#2c0707] text-white flex flex-col sm:flex-row items-center justify-between gap-3 text-left">
                 <div className="flex items-center gap-3">
                   <div className="w-10 h-10 rounded-xl bg-white/10 flex items-center justify-center shrink-0">
@@ -397,9 +467,13 @@ export const CheckoutPage: React.FC = () => {
                       Loyalty Rewards Status
                     </p>
                     <p className="text-xs sm:text-sm font-bold">
-                      {loyaltySummary.earned > 0 && `+${loyaltySummary.earned} pts queued (credited upon verification)`}
-                      {loyaltySummary.earned > 0 && loyaltySummary.redeemed > 0 && ' • '}
-                      {loyaltySummary.redeemed > 0 && `${loyaltySummary.redeemed} points redeemed`}
+                      {confirmedOrder.pointsEarned > 0 &&
+                        `+${confirmedOrder.pointsEarned} pts queued (credited upon verification)`}
+                      {confirmedOrder.pointsEarned > 0 &&
+                        confirmedOrder.pointsRedeemed > 0 &&
+                        ' • '}
+                      {confirmedOrder.pointsRedeemed > 0 &&
+                        `${confirmedOrder.pointsRedeemed} points redeemed`}
                     </p>
                   </div>
                 </div>
@@ -415,7 +489,7 @@ export const CheckoutPage: React.FC = () => {
             <div className="flex flex-col sm:flex-row items-center justify-center gap-4 pt-2">
               {user ? (
                 <Link
-                  to={`/track-order?orderId=${encodeURIComponent(orderId)}`}
+                  to={`/track-order?orderId=${encodeURIComponent(confirmedOrder.orderNumber)}`}
                   className="btn-primary w-full sm:w-auto px-8 py-3.5 text-sm"
                 >
                   Track My Order
@@ -435,31 +509,28 @@ export const CheckoutPage: React.FC = () => {
     );
   }
 
-  const hasValidPrimaryUpi = !validateUpiId(paymentSettings.upiId || '');
-  const bankDetailsReady = isBankTransferConfigured(paymentSettings);
-
+  const primaryPayeeName = paymentSettings.payee_name?.trim() || STORE_INFO.storeName;
   const upiDeepLink = hasValidPrimaryUpi
     ? buildUpiDeepLink({
-        upiId: paymentSettings.upiId,
-        payeeName: paymentSettings.payeeName || STORE_INFO.storeName,
-        amount: finalTotal,
-        note: `Order ${draftOrderId}`,
+        upiId: primaryUpiId,
+        payeeName: primaryPayeeName,
+        amount: estimatedTotal,
+        note: 'Gift Gallery Order',
       })
     : '';
 
-  const alternatePayeeName = paymentSettings.secondaryPayeeName?.trim() || 'Gift Gallery';
+  const alternatePayeeName =
+    paymentSettings.secondary_payee_name?.trim() || primaryPayeeName || STORE_INFO.storeName;
   const alternateUpiDeepLink = hasValidSecondaryUpi
     ? buildUpiDeepLink({
-        upiId: trimmedSecondaryUpi,
+        upiId: secondaryUpiId,
         payeeName: alternatePayeeName,
-        amount: finalTotal,
-        note: `Order ${draftOrderId}`,
+        amount: estimatedTotal,
+        note: 'Gift Gallery Order',
       })
     : '';
 
-  const requiresUtrVerification =
-    form.paymentMethod === 'UPI' || form.paymentMethod === 'BANK_TRANSFER';
-
+  const requiresUtrVerification = form.paymentMethod === 'UPI';
   const utrValidationError = utrNumber.trim() ? validateUtrNumber(utrNumber) : null;
 
   const handlePlaceOrder = async () => {
@@ -480,6 +551,14 @@ export const CheckoutPage: React.FC = () => {
       return;
     }
 
+    if (pointsToRedeem > 0 && pointsToRedeem < LOYALTY_CONFIG.MIN_REDEEM_POINTS) {
+      showToast(
+        `Minimum ${LOYALTY_CONFIG.MIN_REDEEM_POINTS} loyalty points are required to redeem.`,
+        'error'
+      );
+      return;
+    }
+
     const trimmedUtr = utrNumber.trim();
     if (requiresUtrVerification) {
       const utrErr = validateUtrNumber(trimmedUtr);
@@ -492,196 +571,84 @@ export const CheckoutPage: React.FC = () => {
     submittingRef.current = true;
     setSubmitting(true);
     try {
-      // Re-fetch live payment & shipping settings so totals and accounts are authoritative
-      const [liveSettings, liveShippingSettings] = await Promise.all([
-        getPaymentSettings(),
-        getShippingSettings(),
-      ]);
+      // Refresh live payment settings from server before order submission
+      const liveSettings = await fetchStorePaymentSettings();
       setPaymentSettings(liveSettings);
-      const liveQuote = resolveShippingQuote(subtotal, liveShippingSettings, form.zipCode);
-      const liveOriginalTotal = subtotal;
-      const liveFinalTotal = Math.max(0, liveOriginalTotal - pointsDiscount);
-      const livePointsEarned = user ? calculatePointsEarned(liveFinalTotal) : 0;
+
+      const livePrimaryUpi = (liveSettings.primary_upi_id || '').trim();
+      const liveSecondaryUpi = (liveSettings.secondary_upi_id || '').trim();
 
       if (form.paymentMethod === 'UPI') {
-        if (!liveSettings.enableUpi) {
-          throw new Error('UPI payment is currently disabled. Please choose another payment method.');
+        if (!liveSettings.enable_upi) {
+          throw new Error('UPI payment is currently disabled. Please select Cash on Delivery.');
         }
         if (upiTarget === 'alternate') {
-          const liveSecUpi = (liveSettings.secondaryUpiId || '').trim();
-          if (!liveSecUpi || !UPI_ID_REGEX.test(liveSecUpi)) {
+          if (!liveSecondaryUpi || !UPI_ID_REGEX.test(liveSecondaryUpi)) {
             setUpiTarget('primary');
-            throw new Error('Alternate UPI option is no longer available. Please select Primary UPI or another payment method.');
+            throw new Error(
+              'Alternate UPI option is no longer available. Please select Primary UPI or Cash on Delivery.'
+            );
           }
-        } else if (validateUpiId(liveSettings.upiId || '')) {
-          throw new Error('UPI payment configuration changed or is currently unavailable. Please review payment details.');
-        }
-      } else if (form.paymentMethod === 'BANK_TRANSFER') {
-        if (!liveSettings.enableBankTransfer || !isBankTransferConfigured(liveSettings)) {
-          throw new Error('Bank transfer details are currently unavailable. Please choose another payment method.');
-        }
-      } else if (form.paymentMethod === 'STRIPE' && !liveSettings.enableStripe) {
-        throw new Error('Card / Stripe checkout is currently disabled. Please select UPI or Bank Transfer.');
-      }
-
-      // Verify live product availability, stock, AND live price from Supabase before submitting
-      for (const item of items) {
-        const liveProduct = await fetchProductByIdFromSupabase(item.id, false);
-        if (!liveProduct) {
-          await refreshCart();
-          throw new Error(`Product "${item.name}" is no longer available.`);
-        }
-        if (liveProduct.status !== 'active') {
-          await refreshCart();
-          throw new Error(`Product "${item.name}" is currently unavailable.`);
-        }
-        const livePrice = Number(liveProduct.price || 0);
-        if (!Number.isFinite(livePrice) || livePrice < 1 || Math.abs(livePrice - item.price) > 0.01) {
-          await refreshCart();
+        } else if (validateUpiId(livePrimaryUpi)) {
           throw new Error(
-            `Price for "${item.name}" was updated to ${formatINR(livePrice)}. Your bag total has been refreshed—please review before paying.`
+            'UPI payment configuration changed or is currently unavailable. Please review payment details.'
           );
         }
-        const liveStock = Math.max(0, Number(liveProduct.stock || 0));
-        if (liveStock < item.quantity) {
-          await refreshCart();
-          throw new Error(
-            liveStock === 0
-              ? `"${item.name}" is out of stock. Please remove it from your bag.`
-              : `Only ${liveStock} unit(s) left of "${item.name}".`
-          );
+      } else if (form.paymentMethod === 'COD' && !liveSettings.enable_cod) {
+        throw new Error('Cash on Delivery is currently disabled. Please choose another payment method.');
+      }
+
+      let uploadedProofUrl = '';
+      if (requiresUtrVerification && screenshotFile) {
+        setUploadingScreenshot(true);
+        try {
+          const uploaded = await uploadPaymentScreenshot(screenshotFile);
+          uploadedProofUrl = uploaded.url;
+        } finally {
+          setUploadingScreenshot(false);
         }
       }
 
-      // Reuse already-created pending STRIPE order if user retries Stripe after a transient error;
-      // otherwise generate a fresh ID if a prior STRIPE attempt was abandoned for UPI/Bank.
-      let targetOrderId = draftOrderId;
-      let actualRedeemed = pointsToRedeem;
-      let shouldCreateOrder = true;
+      // Authoritative checkout: POST /api/orders calculates unit prices, loyalty discount, stock & total on the server
+      const order = await placeSecureOrder({
+        customerName: form.fullName.trim(),
+        customerEmail: form.email.trim(),
+        customerPhone: form.phone.trim(),
+        shippingAddress: form.address.trim(),
+        shippingCity: form.city.trim(),
+        shippingState: form.state.trim(),
+        shippingPincode: form.zipCode.trim(),
+        paymentMethod: form.paymentMethod,
+        items: items.map((item) => ({
+          productId: item.id,
+          quantity: item.quantity,
+          giftWrap: Boolean(item.giftWrap),
+          giftMessage: item.giftMessage || '',
+        })),
+        pointsToRedeem,
+        orderNotes: form.orderNotes.trim(),
+        ...(form.paymentMethod === 'UPI'
+          ? {
+              upiTarget,
+              utrNumber: trimmedUtr,
+              ...(uploadedProofUrl ? { paymentProofUrl: uploadedProofUrl } : {}),
+            }
+          : {}),
+      });
 
-      if (createdStripeOrderRef.current) {
-        if (
-          form.paymentMethod === 'STRIPE' &&
-          createdStripeOrderRef.current.orderId === draftOrderId &&
-          Math.abs(createdStripeOrderRef.current.total - liveFinalTotal) < 0.01
-        ) {
-          shouldCreateOrder = false;
-        } else {
-          targetOrderId = doc(collection(db, 'orders')).id;
-          setDraftOrderId(targetOrderId);
-          createdStripeOrderRef.current = null;
-        }
-      }
-
-      if (shouldCreateOrder) {
-        let uploadedProofUrl = '';
-        let uploadedProofId = '';
-
-        if (requiresUtrVerification && screenshotFile) {
-          setUploadingScreenshot(true);
-          try {
-            const uploaded = await uploadPaymentScreenshot(screenshotFile);
-            uploadedProofUrl = uploaded.url;
-            uploadedProofId = uploaded.proofId || '';
-          } finally {
-            setUploadingScreenshot(false);
-          }
-        }
-
-        const orderPayload = {
-          userId: user.uid,
-          userEmail: form.email.trim(),
-          items,
-          subtotal: liveFinalTotal,
-          originalSubtotal: liveOriginalTotal,
-          ...(liveQuote.zone ? { distanceZone: liveQuote.zone } : {}),
-          distanceZoneLabel: liveQuote.zoneLabel,
-          deliveryTimeline: liveQuote.timeline,
-          pointsRedeemed: pointsToRedeem,
-          pointsDiscount,
-          pointsEarned: livePointsEarned,
-          loyaltyProcessed: false,
-          shipping: {
-            fullName: form.fullName.trim(),
-            address: form.address.trim(),
-            city: form.city.trim(),
-            zipCode: form.zipCode.trim(),
-            phone: form.phone.trim(),
-            email: form.email.trim(),
-          },
-          paymentMethod: form.paymentMethod,
-          ...(form.paymentMethod === 'UPI' ? { paidTo: upiTarget } : {}),
-          paymentStatus: requiresUtrVerification ? 'pending_verification' : 'pending',
-          ...(trimmedUtr ? { utrNumber: trimmedUtr } : {}),
-          ...(uploadedProofUrl ? { paymentScreenshotUrl: uploadedProofUrl } : {}),
-          ...(uploadedProofId ? { paymentScreenshotId: uploadedProofId } : {}),
-          status: 'pending',
-          createdAt: new Date().toISOString(),
-          updatedAt: new Date().toISOString(),
-          deliveryDate: new Date(Date.now() + 345600000).toLocaleDateString('en-IN', {
-            day: 'numeric',
-            month: 'long',
-          }),
-        };
-
-        const result = await submitOrderWithLoyaltyRedemption({
-          orderId: targetOrderId,
-          orderPayload,
-          userId: user.uid,
-          pointsRedeemed: pointsToRedeem,
-        });
-        targetOrderId = result.orderId;
-        actualRedeemed = result.actualRedeemed;
-
-        if (form.paymentMethod === 'STRIPE') {
-          createdStripeOrderRef.current = { orderId: targetOrderId, total: liveFinalTotal };
-        }
-      }
-
-      setOrderId(targetOrderId);
-      setConfirmedTotal(liveFinalTotal);
-      setConfirmedItemsSubtotal(subtotal);
-      setConfirmedDiscount(pointsDiscount);
-      setConfirmedMethod(form.paymentMethod);
-      setConfirmedPaidTo(form.paymentMethod === 'UPI' ? upiTarget : undefined);
-      setConfirmedUtr(trimmedUtr);
-
-      if (form.paymentMethod === 'STRIPE') {
-        showToast('Initiating secure Stripe checkout...');
-        const idToken = await user.getIdToken();
-        const res = await fetch('/api/stripe/create-checkout-session', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${idToken}`,
-          },
-          body: JSON.stringify({
-            items: items.map((item) => ({ id: item.id, quantity: item.quantity })),
-            orderId: targetOrderId,
-            customerEmail: form.email.trim(),
-            customerName: form.fullName.trim(),
-          }),
-        });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.error || 'Failed to initiate Stripe payment.');
-
-        if (data.url) {
-          window.location.href = data.url;
-          return;
-        }
-        throw new Error('No checkout URL received from payment provider.');
-      }
-
-      setLoyaltySummary({ redeemed: actualRedeemed, earned: livePointsEarned });
+      setConfirmedOrder(order);
+      setConfirmedPaidTo(order.paymentMethod === 'UPI' ? upiTarget : undefined);
+      setConfirmedUtr(order.paymentMethod === 'UPI' ? trimmedUtr : '');
       setStep('confirmation');
       clearCart();
       showToast(
-        requiresUtrVerification
+        order.paymentMethod === 'UPI'
           ? 'Order submitted for payment verification!'
-          : 'Order placed successfully!'
+          : 'Cash on Delivery order placed successfully!'
       );
     } catch (err: unknown) {
       console.error('Order error:', err);
+      void refreshCart();
       showToast(extractErrorMessage(err) || 'Failed to place order. Please try again.', 'error');
     } finally {
       submittingRef.current = false;
@@ -786,7 +753,7 @@ export const CheckoutPage: React.FC = () => {
                   />
                 </div>
 
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                   <div className="space-y-2">
                     <label className="text-[10px] font-black uppercase tracking-widest text-text-main/40">
                       City
@@ -796,8 +763,24 @@ export const CheckoutPage: React.FC = () => {
                       className="input-field"
                       value={form.city}
                       onChange={handleInputChange}
+                      placeholder="e.g. Mumbai"
                     />
                   </div>
+                  <div className="space-y-2">
+                    <label className="text-[10px] font-black uppercase tracking-widest text-text-main/40">
+                      State (Optional)
+                    </label>
+                    <input
+                      name="state"
+                      className="input-field"
+                      value={form.state}
+                      onChange={handleInputChange}
+                      placeholder="e.g. Maharashtra"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                   <div className="space-y-2">
                     <label className="text-[10px] font-black uppercase tracking-widest text-text-main/40">
                       Pincode
@@ -808,6 +791,7 @@ export const CheckoutPage: React.FC = () => {
                       className="input-field"
                       value={form.zipCode}
                       onChange={handleInputChange}
+                      placeholder="6-digit pincode"
                     />
                   </div>
                   <div className="space-y-2">
@@ -816,12 +800,35 @@ export const CheckoutPage: React.FC = () => {
                     </label>
                     <input
                       name="phone"
-                      maxLength={10}
+                      maxLength={15}
                       className="input-field"
                       value={form.phone}
                       onChange={handleInputChange}
+                      placeholder="10-digit mobile number"
                     />
                   </div>
+                </div>
+
+                <div className="space-y-2">
+                  <label className="text-[10px] font-black uppercase tracking-widest text-text-main/40">
+                    Delivery / Gift Notes (Optional)
+                  </label>
+                  <textarea
+                    name="orderNotes"
+                    rows={2}
+                    maxLength={1000}
+                    className="input-field min-h-[76px] py-3"
+                    value={form.orderNotes}
+                    onChange={handleInputChange}
+                    placeholder="Gate code, preferred delivery time, or special packing instructions"
+                  />
+                </div>
+
+                <div className="p-3.5 rounded-2xl bg-emerald-50/80 border border-emerald-200 flex items-center gap-3 text-xs text-emerald-900">
+                  <Truck className="w-4 h-4 text-emerald-700 shrink-0" />
+                  <span>
+                    <strong>Free Pan-India Shipping (₹0)</strong> on every Gift Gallery order.
+                  </span>
                 </div>
 
                 <button
@@ -864,17 +871,21 @@ export const CheckoutPage: React.FC = () => {
                       {formatINR(subtotal)}
                     </span>
                   </div>
-                  {pointsDiscount > 0 && (
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold text-stone-600">Shipping</span>
+                    <span className="font-sans font-bold text-emerald-700">FREE (₹0)</span>
+                  </div>
+                  {estimatedDiscount > 0 && (
                     <div className="flex items-center justify-between text-emerald-700">
                       <span className="font-bold">Loyalty Discount</span>
                       <span className="font-sans font-bold tabular-nums">
-                        -{formatINR(pointsDiscount)}
+                        -{formatINR(estimatedDiscount)}
                       </span>
                     </div>
                   )}
                   <div className="pt-2 border-t border-gold-light flex items-center justify-between text-sm font-black text-burgundy">
-                    <span>Payable Total</span>
-                    <span className="font-sans tabular-nums">{formatINR(finalTotal)}</span>
+                    <span>Estimated Total</span>
+                    <span className="font-sans tabular-nums">{formatINR(estimatedTotal)}</span>
                   </div>
                 </div>
 
@@ -888,16 +899,27 @@ export const CheckoutPage: React.FC = () => {
                         <div>
                           <p className="font-bold text-burgundy text-sm">Redeem Loyalty Points</p>
                           <p className="text-xs text-stone-600">
-                            Available:{' '}
-                            <strong className="font-mono text-burgundy">
-                              {loyaltyPoints.toLocaleString('en-IN')} pts
-                            </strong>{' '}
-                            (Worth {formatINR(loyaltyPoints * LOYALTY_CONFIG.POINT_VALUE_INR)})
+                            {loadingLoyalty ? (
+                              'Checking your points balance...'
+                            ) : (
+                              <>
+                                Available:{' '}
+                                <strong className="font-mono text-burgundy">
+                                  {availableLoyaltyPoints.toLocaleString('en-IN')} pts
+                                </strong>{' '}
+                                (Worth{' '}
+                                {formatINR(
+                                  availableLoyaltyPoints * LOYALTY_CONFIG.POINT_VALUE_INR
+                                )}
+                                )
+                              </>
+                            )}
                           </p>
                         </div>
                       </div>
 
-                      {loyaltyPoints >= LOYALTY_CONFIG.MIN_REDEEM_POINTS && maxRedeemable > 0 ? (
+                      {availableLoyaltyPoints >= LOYALTY_CONFIG.MIN_REDEEM_POINTS &&
+                      maxRedeemable >= LOYALTY_CONFIG.MIN_REDEEM_POINTS ? (
                         <button
                           type="button"
                           onClick={() => setPointsToRedeem(pointsToRedeem > 0 ? 0 : maxRedeemable)}
@@ -918,82 +940,104 @@ export const CheckoutPage: React.FC = () => {
                       )}
                     </div>
 
-                    {loyaltyPoints >= LOYALTY_CONFIG.MIN_REDEEM_POINTS && maxRedeemable > 0 && (
-                      <div className="pt-2 border-t border-gold-light/50 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                        <div className="flex items-center gap-2">
-                          <label className="text-xs font-bold text-stone-700">
-                            Points to apply:
-                          </label>
-                          <input
-                            type="number"
-                            min={0}
-                            max={maxRedeemable}
-                            value={pointsToRedeem}
-                            onChange={(e) => {
-                              const next = Math.max(
-                                0,
-                                Math.min(maxRedeemable, Math.floor(Number(e.target.value) || 0))
-                              );
-                              setPointsToRedeem(next);
-                            }}
-                            className="w-24 h-9 px-3 rounded-xl border border-gold-light bg-white font-mono text-sm font-bold text-burgundy outline-none focus:border-burgundy"
-                          />
+                    {availableLoyaltyPoints >= LOYALTY_CONFIG.MIN_REDEEM_POINTS &&
+                      maxRedeemable >= LOYALTY_CONFIG.MIN_REDEEM_POINTS && (
+                        <div className="pt-2 border-t border-gold-light/50 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                          <div className="flex items-center gap-2">
+                            <label className="text-xs font-bold text-stone-700">
+                              Points to apply:
+                            </label>
+                            <input
+                              type="number"
+                              min={0}
+                              max={maxRedeemable}
+                              value={pointsToRedeem}
+                              onChange={(e) => {
+                                const next = Math.max(
+                                  0,
+                                  Math.min(maxRedeemable, Math.floor(Number(e.target.value) || 0))
+                                );
+                                setPointsToRedeem(next);
+                              }}
+                              className="w-24 h-9 px-3 rounded-xl border border-gold-light bg-white font-mono text-sm font-bold text-burgundy outline-none focus:border-burgundy"
+                            />
+                          </div>
+                          <span className="text-xs font-bold text-emerald-700">
+                            {pointsToRedeem > 0 && pointsToRedeem < LOYALTY_CONFIG.MIN_REDEEM_POINTS
+                              ? `Enter at least ${LOYALTY_CONFIG.MIN_REDEEM_POINTS} pts or 0`
+                              : pointsToRedeem > 0
+                                ? `Estimated Savings: -${formatINR(estimatedDiscount)}`
+                                : `Up to ${formatINR(maxRedeemable)} off available`}
+                          </span>
                         </div>
-                        <span className="text-xs font-bold text-emerald-700">
-                          {pointsToRedeem > 0
-                            ? `Instant Savings: -${formatINR(pointsDiscount)}`
-                            : `Up to ${formatINR(maxRedeemable)} off available`}
-                        </span>
-                      </div>
-                    )}
+                      )}
                   </div>
                 )}
 
                 <div className="space-y-4">
-                  <h3 className="text-lg sm:text-xl font-serif font-bold text-burgundy">
-                    Select Payment Method
-                  </h3>
+                  <div className="space-y-1">
+                    <h3 className="text-lg sm:text-xl font-serif font-bold text-burgundy">
+                      Select Payment Method
+                    </h3>
+                    <p className="text-xs text-stone-600 leading-relaxed">
+                      Pay by Cash on Delivery or UPI. Delivery is free. For UPI, pay the exact amount
+                      and enter the UTR (transaction reference) number to complete your order.
+                    </p>
+                  </div>
 
-                  <div className="grid grid-cols-1 gap-3.5 sm:gap-4">
-                    {/* Primary UPI */}
-                    {paymentSettings.enableUpi && (
-                      <div
-                        className={`p-4 sm:p-6 rounded-2xl border-2 transition-all ${
-                          form.paymentMethod === 'UPI' && upiTarget === 'primary'
-                            ? 'border-burgundy bg-cream-dark shadow-sm ring-1 ring-burgundy/20'
-                            : 'border-gold-light hover:border-gold bg-white'
-                        }`}
-                      >
-                        <label className="flex items-center justify-between gap-3 cursor-pointer">
-                          <div className="flex items-center gap-3 sm:gap-4 min-w-0">
-                            <div className="w-10 h-10 sm:w-12 sm:h-12 bg-white rounded-xl flex items-center justify-center text-burgundy shadow-xs border border-gold-light/40 shrink-0">
-                              <Smartphone className="w-5 h-5 sm:w-6 sm:h-6 text-burgundy" />
+                  {loadingPaymentSettings ? (
+                    <div className="p-6 rounded-2xl border border-gold-light bg-cream-dark/40 flex items-center justify-center gap-2 text-xs text-stone-600">
+                      <Loader2 className="w-4 h-4 animate-spin text-burgundy" />
+                      Loading payment options...
+                    </div>
+                  ) : enabledMethods.length === 0 ? (
+                    <div className="p-4 rounded-xl bg-red-50 border border-red-200 flex items-start gap-2.5 text-xs text-red-800">
+                      <AlertTriangle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+                      <p>
+                        No payment methods are currently enabled by the store. Please contact support
+                        to complete your order.
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 gap-3.5 sm:gap-4">
+                      {/* Primary UPI */}
+                      {isUpiEnabled && (
+                        <div
+                          className={`p-4 sm:p-6 rounded-2xl border-2 transition-all ${
+                            form.paymentMethod === 'UPI' && upiTarget === 'primary'
+                              ? 'border-burgundy bg-cream-dark shadow-sm ring-1 ring-burgundy/20'
+                              : 'border-gold-light hover:border-gold bg-white'
+                          }`}
+                        >
+                          <label className="flex items-center justify-between gap-3 cursor-pointer">
+                            <div className="flex items-center gap-3 sm:gap-4 min-w-0">
+                              <div className="w-10 h-10 sm:w-12 sm:h-12 bg-white rounded-xl flex items-center justify-center text-burgundy shadow-xs border border-gold-light/40 shrink-0">
+                                <Smartphone className="w-5 h-5 sm:w-6 sm:h-6 text-burgundy" />
+                              </div>
+                              <div className="min-w-0">
+                                <p className="font-bold text-sm sm:text-base text-burgundy">
+                                  Pay via UPI
+                                </p>
+                                <p className="text-xs text-text-main/60 mt-0.5 truncate">
+                                  GPay, PhonePe, Paytm, BHIM • {primaryUpiId}
+                                </p>
+                              </div>
                             </div>
-                            <div className="min-w-0">
-                              <p className="font-bold text-sm sm:text-base text-burgundy">
-                                Pay via UPI
-                              </p>
-                              <p className="text-xs text-text-main/60 mt-0.5 truncate">
-                                GPay, PhonePe, Paytm, BHIM • {paymentSettings.upiId}
-                              </p>
-                            </div>
-                          </div>
-                          <input
-                            type="radio"
-                            name="paymentChoice"
-                            value="UPI_PRIMARY"
-                            checked={form.paymentMethod === 'UPI' && upiTarget === 'primary'}
-                            onChange={() => {
-                              setForm((prev) => ({ ...prev, paymentMethod: 'UPI' }));
-                              setUpiTarget('primary');
-                            }}
-                            className="w-5 h-5 text-burgundy shrink-0"
-                          />
-                        </label>
+                            <input
+                              type="radio"
+                              name="paymentChoice"
+                              value="UPI_PRIMARY"
+                              checked={form.paymentMethod === 'UPI' && upiTarget === 'primary'}
+                              onChange={() => {
+                                setForm((prev) => ({ ...prev, paymentMethod: 'UPI' }));
+                                setUpiTarget('primary');
+                              }}
+                              className="w-5 h-5 text-burgundy shrink-0"
+                            />
+                          </label>
 
-                        {form.paymentMethod === 'UPI' && upiTarget === 'primary' && (
-                          <div className="mt-4 pt-4 border-t border-gold-light/60 space-y-5">
-                            {hasValidPrimaryUpi ? (
+                          {form.paymentMethod === 'UPI' && upiTarget === 'primary' && (
+                            <div className="mt-4 pt-4 border-t border-gold-light/60 space-y-5">
                               <div className="bg-white p-4 sm:p-6 rounded-2xl border border-gold-light/60 space-y-5 text-xs text-stone-700">
                                 <div className="grid grid-cols-2 gap-3 pb-3.5 border-b border-gold-light/40 text-left">
                                   <div>
@@ -1001,7 +1045,7 @@ export const CheckoutPage: React.FC = () => {
                                       Payee Name
                                     </span>
                                     <p className="font-serif font-bold text-base text-burgundy truncate">
-                                      {paymentSettings.payeeName}
+                                      {primaryPayeeName}
                                     </p>
                                   </div>
 
@@ -1010,13 +1054,12 @@ export const CheckoutPage: React.FC = () => {
                                       Amount to Pay
                                     </span>
                                     <p className="font-mono font-black text-xl text-burgundy">
-                                      {formatINR(finalTotal)}
+                                      {formatINR(estimatedTotal)}
                                     </p>
                                   </div>
                                 </div>
 
                                 <div className="flex flex-col gap-4">
-                                  {/* Mobile: first button; Desktop: placed below Primary UPI ID */}
                                   <div className="order-1 sm:order-3 flex justify-center">
                                     <a
                                       href={upiDeepLink}
@@ -1027,7 +1070,6 @@ export const CheckoutPage: React.FC = () => {
                                     </a>
                                   </div>
 
-                                  {/* UPI QR Code */}
                                   <div className="order-2 sm:order-1 flex flex-col items-center text-center bg-cream-dark/50 rounded-2xl p-4 sm:p-6 border border-gold-light/80">
                                     <div className="bg-white p-3 sm:p-4 rounded-2xl border-2 border-gold-light shadow-sm">
                                       <QRCodeSVG
@@ -1043,22 +1085,21 @@ export const CheckoutPage: React.FC = () => {
                                       Scan with any UPI app (GPay, PhonePe, Paytm)
                                     </p>
                                     <p className="mt-0.5 text-[11px] font-mono text-stone-500">
-                                      Ref: Order {draftOrderId} • {formatINR(finalTotal)}
+                                      {formatINR(estimatedTotal)} • {primaryUpiId}
                                     </p>
                                   </div>
 
-                                  {/* Primary UPI ID + Copy button */}
                                   <div className="order-3 sm:order-2 space-y-2 text-center">
                                     <span className="text-[10px] font-black uppercase tracking-wider text-stone-500 block">
                                       Primary UPI ID
                                     </span>
                                     <div className="flex flex-wrap items-center justify-center gap-2">
                                       <span className="font-mono font-bold text-sm text-burgundy bg-cream-dark px-3.5 py-2 rounded-xl border border-gold-light break-all">
-                                        {paymentSettings.upiId}
+                                        {primaryUpiId}
                                       </span>
                                       <button
                                         type="button"
-                                        onClick={() => copyText(paymentSettings.upiId, 'Primary UPI ID')}
+                                        onClick={() => copyText(primaryUpiId, 'Primary UPI ID')}
                                         className="px-3.5 py-2 rounded-xl bg-cream-dark hover:bg-gold/20 text-burgundy font-bold inline-flex items-center gap-1.5 border border-gold-light transition-colors"
                                       >
                                         <Copy className="w-3.5 h-3.5" /> Copy
@@ -1067,464 +1108,305 @@ export const CheckoutPage: React.FC = () => {
                                   </div>
                                 </div>
                               </div>
-                            ) : (
-                              <div className="p-4 rounded-xl bg-red-50 border border-red-200 flex items-start gap-2.5 text-xs text-red-800">
-                                <AlertTriangle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
-                                <p>
-                                  UPI payment details are temporarily unavailable. Please choose another payment method or contact support.
+
+                              {paymentSettings.instructions && (
+                                <div className="p-3.5 rounded-xl bg-amber-50/70 border border-amber-200 flex items-start gap-2.5 text-xs text-amber-950">
+                                  <Info className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                                  <p className="leading-relaxed whitespace-pre-line">
+                                    {paymentSettings.instructions}
+                                  </p>
+                                </div>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      {/* Alternate UPI */}
+                      {isUpiEnabled && hasValidSecondaryUpi && (
+                        <div
+                          className={`p-4 sm:p-6 rounded-2xl border-2 transition-all ${
+                            form.paymentMethod === 'UPI' && upiTarget === 'alternate'
+                              ? 'border-burgundy bg-cream-dark shadow-sm ring-1 ring-burgundy/20'
+                              : 'border-gold-light hover:border-gold bg-white'
+                          }`}
+                        >
+                          <label className="flex items-center justify-between gap-3 cursor-pointer">
+                            <div className="flex items-center gap-3 sm:gap-4 min-w-0">
+                              <div className="w-10 h-10 sm:w-12 sm:h-12 bg-white rounded-xl flex items-center justify-center text-burgundy shadow-xs border border-gold-light/40 shrink-0">
+                                <Smartphone className="w-5 h-5 sm:w-6 sm:h-6 text-burgundy" />
+                              </div>
+                              <div className="min-w-0">
+                                <p className="font-bold text-sm sm:text-base text-burgundy">
+                                  Pay via alternate UPI
+                                </p>
+                                <p className="text-xs text-text-main/60 mt-0.5 truncate">
+                                  GPay, PhonePe, Paytm, BHIM • {secondaryUpiId}
                                 </p>
                               </div>
-                            )}
-
-                            {paymentSettings.instructions && (
-                              <div className="p-3.5 rounded-xl bg-amber-50/70 border border-amber-200 flex items-start gap-2.5 text-xs text-amber-950">
-                                <Info className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
-                                <p className="leading-relaxed whitespace-pre-line">
-                                  {paymentSettings.instructions}
-                                </p>
-                              </div>
-                            )}
-                          </div>
-                        )}
-                      </div>
-                    )}
-
-                    {/* Alternate UPI (only shown if secondary UPI ID is filled in) */}
-                    {paymentSettings.enableUpi && hasValidSecondaryUpi && (
-                      <div
-                        className={`p-4 sm:p-6 rounded-2xl border-2 transition-all ${
-                          form.paymentMethod === 'UPI' && upiTarget === 'alternate'
-                            ? 'border-burgundy bg-cream-dark shadow-sm ring-1 ring-burgundy/20'
-                            : 'border-gold-light hover:border-gold bg-white'
-                        }`}
-                      >
-                        <label className="flex items-center justify-between gap-3 cursor-pointer">
-                          <div className="flex items-center gap-3 sm:gap-4 min-w-0">
-                            <div className="w-10 h-10 sm:w-12 sm:h-12 bg-white rounded-xl flex items-center justify-center text-burgundy shadow-xs border border-gold-light/40 shrink-0">
-                              <Smartphone className="w-5 h-5 sm:w-6 sm:h-6 text-burgundy" />
                             </div>
-                            <div className="min-w-0">
-                              <p className="font-bold text-sm sm:text-base text-burgundy">
-                                Pay via alternate UPI
-                              </p>
-                              <p className="text-xs text-text-main/60 mt-0.5 truncate">
-                                GPay, PhonePe, Paytm, BHIM • {trimmedSecondaryUpi}
-                              </p>
-                            </div>
-                          </div>
-                          <input
-                            type="radio"
-                            name="paymentChoice"
-                            value="UPI_ALTERNATE"
-                            checked={form.paymentMethod === 'UPI' && upiTarget === 'alternate'}
-                            onChange={() => {
-                              setForm((prev) => ({ ...prev, paymentMethod: 'UPI' }));
-                              setUpiTarget('alternate');
-                            }}
-                            className="w-5 h-5 text-burgundy shrink-0"
-                          />
-                        </label>
+                            <input
+                              type="radio"
+                              name="paymentChoice"
+                              value="UPI_ALTERNATE"
+                              checked={form.paymentMethod === 'UPI' && upiTarget === 'alternate'}
+                              onChange={() => {
+                                setForm((prev) => ({ ...prev, paymentMethod: 'UPI' }));
+                                setUpiTarget('alternate');
+                              }}
+                              className="w-5 h-5 text-burgundy shrink-0"
+                            />
+                          </label>
 
-                        {form.paymentMethod === 'UPI' && upiTarget === 'alternate' && (
-                          <div className="mt-4 pt-4 border-t border-gold-light/60 space-y-5">
-                            <div className="bg-white p-4 sm:p-6 rounded-2xl border border-gold-light/60 space-y-5 text-xs text-stone-700">
-                              <div className="grid grid-cols-2 gap-3 pb-3.5 border-b border-gold-light/40 text-left">
-                                <div>
-                                  <span className="text-[10px] font-black uppercase tracking-wider text-stone-400 block">
-                                    Payee Name
-                                  </span>
-                                  <p className="font-serif font-bold text-base text-burgundy truncate">
-                                    {alternatePayeeName}
-                                  </p>
-                                </div>
-
-                                <div className="text-right">
-                                  <span className="text-[10px] font-black uppercase tracking-wider text-stone-400 block">
-                                    Amount to Pay
-                                  </span>
-                                  <p className="font-mono font-black text-xl text-burgundy">
-                                    {formatINR(finalTotal)}
-                                  </p>
-                                </div>
-                              </div>
-
-                              <div className="flex flex-col gap-4">
-                                {/* Mobile button */}
-                                <div className="md:hidden flex justify-center">
-                                  <a
-                                    href={alternateUpiDeepLink}
-                                    className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 px-5 py-3 bg-burgundy text-gold rounded-xl font-bold text-sm hover:bg-burgundy-light shadow-md shadow-burgundy/15 transition-all"
-                                  >
-                                    <Smartphone className="w-4 h-4" />
-                                    Pay with alternate UPI app
-                                  </a>
-                                </div>
-
-                                {/* Alternate UPI QR Code */}
-                                <div className="flex flex-col items-center text-center bg-cream-dark/50 rounded-2xl p-4 sm:p-6 border border-gold-light/80">
-                                  <div className="bg-white p-3 sm:p-4 rounded-2xl border-2 border-gold-light shadow-sm">
-                                    <QRCodeSVG
-                                      value={alternateUpiDeepLink}
-                                      size={200}
-                                      level="M"
-                                      bgColor="#FFFFFF"
-                                      fgColor="#1A0505"
-                                      className="w-44 h-44 sm:w-52 sm:h-52"
-                                    />
-                                  </div>
-                                  <p className="mt-3 text-xs sm:text-sm font-bold text-burgundy">
-                                    Scan with any UPI app (GPay, PhonePe, Paytm)
-                                  </p>
-                                  <p className="mt-0.5 text-[11px] font-mono text-stone-500">
-                                    Ref: Order {draftOrderId} • {formatINR(finalTotal)}
-                                  </p>
-                                </div>
-
-                                {/* Secondary UPI ID + Copy button */}
-                                <div className="space-y-2 text-center">
-                                  <span className="text-[10px] font-black uppercase tracking-wider text-stone-500 block">
-                                    Alternate UPI ID
-                                  </span>
-                                  <div className="flex flex-wrap items-center justify-center gap-2">
-                                    <span className="font-mono font-bold text-sm text-burgundy bg-cream-dark px-3.5 py-2 rounded-xl border border-gold-light break-all">
-                                      {trimmedSecondaryUpi}
+                          {form.paymentMethod === 'UPI' && upiTarget === 'alternate' && (
+                            <div className="mt-4 pt-4 border-t border-gold-light/60 space-y-5">
+                              <div className="bg-white p-4 sm:p-6 rounded-2xl border border-gold-light/60 space-y-5 text-xs text-stone-700">
+                                <div className="grid grid-cols-2 gap-3 pb-3.5 border-b border-gold-light/40 text-left">
+                                  <div>
+                                    <span className="text-[10px] font-black uppercase tracking-wider text-stone-400 block">
+                                      Payee Name
                                     </span>
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        copyText(trimmedSecondaryUpi, 'Alternate UPI ID')
-                                      }
-                                      className="px-3.5 py-2 rounded-xl bg-cream-dark hover:bg-gold/20 text-burgundy font-bold inline-flex items-center gap-1.5 border border-gold-light transition-colors"
+                                    <p className="font-serif font-bold text-base text-burgundy truncate">
+                                      {alternatePayeeName}
+                                    </p>
+                                  </div>
+
+                                  <div className="text-right">
+                                    <span className="text-[10px] font-black uppercase tracking-wider text-stone-400 block">
+                                      Amount to Pay
+                                    </span>
+                                    <p className="font-mono font-black text-xl text-burgundy">
+                                      {formatINR(estimatedTotal)}
+                                    </p>
+                                  </div>
+                                </div>
+
+                                <div className="flex flex-col gap-4">
+                                  <div className="md:hidden flex justify-center">
+                                    <a
+                                      href={alternateUpiDeepLink}
+                                      className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 px-5 py-3 bg-burgundy text-gold rounded-xl font-bold text-sm hover:bg-burgundy-light shadow-md shadow-burgundy/15 transition-all"
                                     >
-                                      <Copy className="w-3.5 h-3.5" /> Copy
-                                    </button>
+                                      <Smartphone className="w-4 h-4" />
+                                      Pay with alternate UPI app
+                                    </a>
+                                  </div>
+
+                                  <div className="flex flex-col items-center text-center bg-cream-dark/50 rounded-2xl p-4 sm:p-6 border border-gold-light/80">
+                                    <div className="bg-white p-3 sm:p-4 rounded-2xl border-2 border-gold-light shadow-sm">
+                                      <QRCodeSVG
+                                        value={alternateUpiDeepLink}
+                                        size={200}
+                                        level="M"
+                                        bgColor="#FFFFFF"
+                                        fgColor="#1A0505"
+                                        className="w-44 h-44 sm:w-52 sm:h-52"
+                                      />
+                                    </div>
+                                    <p className="mt-3 text-xs sm:text-sm font-bold text-burgundy">
+                                      Scan with any UPI app (GPay, PhonePe, Paytm)
+                                    </p>
+                                    <p className="mt-0.5 text-[11px] font-mono text-stone-500">
+                                      {formatINR(estimatedTotal)} • {secondaryUpiId}
+                                    </p>
+                                  </div>
+
+                                  <div className="space-y-2 text-center">
+                                    <span className="text-[10px] font-black uppercase tracking-wider text-stone-500 block">
+                                      Alternate UPI ID
+                                    </span>
+                                    <div className="flex flex-wrap items-center justify-center gap-2">
+                                      <span className="font-mono font-bold text-sm text-burgundy bg-cream-dark px-3.5 py-2 rounded-xl border border-gold-light break-all">
+                                        {secondaryUpiId}
+                                      </span>
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          copyText(secondaryUpiId, 'Alternate UPI ID')
+                                        }
+                                        className="px-3.5 py-2 rounded-xl bg-cream-dark hover:bg-gold/20 text-burgundy font-bold inline-flex items-center gap-1.5 border border-gold-light transition-colors"
+                                      >
+                                        <Copy className="w-3.5 h-3.5" /> Copy
+                                      </button>
+                                    </div>
                                   </div>
                                 </div>
                               </div>
-                            </div>
 
-                            {paymentSettings.instructions && (
-                              <div className="p-3.5 rounded-xl bg-amber-50/70 border border-amber-200 flex items-start gap-2.5 text-xs text-amber-950">
-                                <Info className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
-                                <p className="leading-relaxed whitespace-pre-line">
-                                  {paymentSettings.instructions}
-                                </p>
+                              {paymentSettings.instructions && (
+                                <div className="p-3.5 rounded-xl bg-amber-50/70 border border-amber-200 flex items-start gap-2.5 text-xs text-amber-950">
+                                  <Info className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                                  <p className="leading-relaxed whitespace-pre-line">
+                                    {paymentSettings.instructions}
+                                  </p>
+                                </div>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      {/* Cash on Delivery (COD) */}
+                      {isCodEnabled && (
+                        <div
+                          className={`p-4 sm:p-6 rounded-2xl border-2 transition-all ${
+                            form.paymentMethod === 'COD'
+                              ? 'border-burgundy bg-cream-dark shadow-sm ring-1 ring-burgundy/20'
+                              : 'border-gold-light hover:border-gold bg-white'
+                          }`}
+                        >
+                          <label className="flex items-center justify-between gap-3 cursor-pointer">
+                            <div className="flex items-center gap-3 sm:gap-4 min-w-0">
+                              <div className="w-10 h-10 sm:w-12 sm:h-12 bg-white rounded-xl flex items-center justify-center text-burgundy shadow-xs border border-gold-light/40 shrink-0">
+                                <Banknote className="w-5 h-5 sm:w-6 sm:h-6 text-burgundy" />
                               </div>
-                            )}
-                          </div>
-                        )}
-                      </div>
-                    )}
-
-                    {/* Bank Transfer */}
-                    {paymentSettings.enableBankTransfer && (
-                      <div
-                        className={`p-4 sm:p-6 rounded-2xl border-2 transition-all ${
-                          form.paymentMethod === 'BANK_TRANSFER'
-                            ? 'border-burgundy bg-cream-dark shadow-sm ring-1 ring-burgundy/20'
-                            : 'border-gold-light hover:border-gold bg-white'
-                        }`}
-                      >
-                        <label className="flex items-center justify-between gap-3 cursor-pointer">
-                          <div className="flex items-center gap-3 sm:gap-4 min-w-0">
-                            <div className="w-10 h-10 sm:w-12 sm:h-12 bg-white rounded-xl flex items-center justify-center text-burgundy shadow-xs border border-gold-light/40 shrink-0">
-                              <Building2 className="w-5 h-5 sm:w-6 sm:h-6 text-burgundy" />
-                            </div>
-                            <div className="min-w-0">
-                              <p className="font-bold text-sm sm:text-base text-burgundy">
-                                Direct Bank Transfer (NEFT / IMPS / RTGS)
-                              </p>
-                              <p className="text-xs text-text-main/60 mt-0.5 truncate">
-                                {paymentSettings.bankName || 'Merchant Bank Account'}
-                              </p>
-                            </div>
-                          </div>
-                          <input
-                            type="radio"
-                            name="paymentChoice"
-                            value="BANK_TRANSFER"
-                            checked={form.paymentMethod === 'BANK_TRANSFER'}
-                            onChange={() => {
-                              setForm((prev) => ({ ...prev, paymentMethod: 'BANK_TRANSFER' }));
-                              setUpiTarget('primary');
-                            }}
-                            className="w-5 h-5 text-burgundy shrink-0"
-                          />
-                        </label>
-
-                        {form.paymentMethod === 'BANK_TRANSFER' && (
-                          <div className="mt-4 pt-4 border-t border-gold-light/60 space-y-4">
-                            {bankDetailsReady ? (
-                              <div className="bg-white rounded-2xl p-4 sm:p-5 border border-gold-light/60 space-y-3 text-xs">
-                                <div className="flex items-center justify-between pb-2 border-b border-gold-light/40">
-                                  <span className="font-bold text-burgundy uppercase tracking-wider text-[10px]">
-                                    Transfer {formatINR(finalTotal)} to:
+                              <div className="min-w-0">
+                                <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+                                  <p className="font-bold text-sm sm:text-base text-burgundy">
+                                    Cash on Delivery (COD)
+                                  </p>
+                                  <span className="px-2 py-0.5 bg-emerald-100 text-emerald-800 text-[10px] font-black uppercase rounded-full tracking-wider">
+                                    ₹0 Delivery
                                   </span>
-                                  <span className="font-bold text-burgundy">
-                                    {paymentSettings.payeeName}
-                                  </span>
                                 </div>
-
-                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                                  <div className="p-2.5 rounded-xl bg-cream-dark/60 flex items-center justify-between gap-2">
-                                    <div className="min-w-0">
-                                      <span className="text-[10px] font-bold uppercase text-stone-400 block">
-                                        Bank Name
-                                      </span>
-                                      <span className="font-bold text-burgundy truncate block">
-                                        {paymentSettings.bankName}
-                                      </span>
-                                    </div>
-                                    <button
-                                      type="button"
-                                      onClick={() => copyText(paymentSettings.bankName, 'Bank Name')}
-                                      className="p-1.5 rounded-lg bg-white border border-gold-light text-burgundy shrink-0"
-                                      aria-label="Copy bank name"
-                                    >
-                                      <Copy className="w-3.5 h-3.5" />
-                                    </button>
-                                  </div>
-
-                                  <div className="p-2.5 rounded-xl bg-cream-dark/60 flex items-center justify-between gap-2">
-                                    <div className="min-w-0">
-                                      <span className="text-[10px] font-bold uppercase text-stone-400 block">
-                                        Account Holder
-                                      </span>
-                                      <span className="font-bold text-burgundy truncate block">
-                                        {paymentSettings.accountHolder}
-                                      </span>
-                                    </div>
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        copyText(paymentSettings.accountHolder, 'Account Holder')
-                                      }
-                                      className="p-1.5 rounded-lg bg-white border border-gold-light text-burgundy shrink-0"
-                                      aria-label="Copy account holder"
-                                    >
-                                      <Copy className="w-3.5 h-3.5" />
-                                    </button>
-                                  </div>
-
-                                  <div className="p-2.5 rounded-xl bg-cream-dark/60 flex items-center justify-between gap-2">
-                                    <div className="min-w-0">
-                                      <span className="text-[10px] font-bold uppercase text-stone-400 block">
-                                        Account Number
-                                      </span>
-                                      <span className="font-mono font-bold text-burgundy break-all">
-                                        {paymentSettings.accountNumber}
-                                      </span>
-                                    </div>
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        copyText(paymentSettings.accountNumber, 'Account Number')
-                                      }
-                                      className="p-1.5 rounded-lg bg-white border border-gold-light text-burgundy shrink-0"
-                                      aria-label="Copy account number"
-                                    >
-                                      <Copy className="w-3.5 h-3.5" />
-                                    </button>
-                                  </div>
-
-                                  <div className="p-2.5 rounded-xl bg-cream-dark/60 flex items-center justify-between gap-2">
-                                    <div className="min-w-0">
-                                      <span className="text-[10px] font-bold uppercase text-stone-400 block">
-                                        IFSC Code
-                                      </span>
-                                      <span className="font-mono font-bold text-burgundy uppercase">
-                                        {paymentSettings.ifscCode}
-                                      </span>
-                                    </div>
-                                    <button
-                                      type="button"
-                                      onClick={() => copyText(paymentSettings.ifscCode, 'IFSC Code')}
-                                      className="p-1.5 rounded-lg bg-white border border-gold-light text-burgundy shrink-0"
-                                      aria-label="Copy IFSC code"
-                                    >
-                                      <Copy className="w-3.5 h-3.5" />
-                                    </button>
-                                  </div>
-                                </div>
-                              </div>
-                            ) : (
-                              <div className="p-4 rounded-xl bg-red-50 border border-red-200 flex items-start gap-2.5 text-xs text-red-800">
-                                <AlertTriangle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
-                                <p>
-                                  Bank transfer details are currently incomplete. Please choose UPI or Stripe to complete payment.
+                                <p className="text-xs text-text-main/60 mt-0.5">
+                                  Pay in cash or UPI upon doorstep delivery across India
                                 </p>
                               </div>
-                            )}
+                            </div>
+                            <input
+                              type="radio"
+                              name="paymentChoice"
+                              value="COD"
+                              checked={form.paymentMethod === 'COD'}
+                              onChange={() => {
+                                setForm((prev) => ({ ...prev, paymentMethod: 'COD' }));
+                                setUpiTarget('primary');
+                              }}
+                              className="w-5 h-5 text-burgundy shrink-0"
+                            />
+                          </label>
 
-                            {paymentSettings.instructions && (
-                              <div className="p-3.5 rounded-xl bg-amber-50/70 border border-amber-200 flex items-start gap-2.5 text-xs text-amber-950">
-                                <Info className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
-                                <p className="leading-relaxed whitespace-pre-line">
-                                  {paymentSettings.instructions}
-                                </p>
+                          {form.paymentMethod === 'COD' && (
+                            <div className="mt-4 pt-4 border-t border-gold-light/60 text-xs text-stone-600 space-y-2">
+                              <div className="flex items-center gap-2 font-bold text-burgundy">
+                                <Truck className="w-4 h-4 text-emerald-600 shrink-0" />
+                                <span>Pay {formatINR(estimatedTotal)} when your gift arrives</span>
                               </div>
-                            )}
-                          </div>
-                        )}
-                      </div>
-                    )}
+                              <p className="leading-relaxed text-stone-600">
+                                No extra COD surcharge and ₹0 shipping fee. Stock is reserved and
+                                final pricing is verified by our server when you confirm your order.
+                              </p>
+                            </div>
+                          )}
+                        </div>
+                      )}
 
-                    {/* Shared UTR & Screenshot Verification Form for UPI / Bank Transfer */}
-                    {requiresUtrVerification && (
-                      <div className="p-4 sm:p-6 rounded-2xl bg-cream-dark/70 border-2 border-gold/60 space-y-4">
-                        <div>
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <p className="text-xs font-black uppercase tracking-wider text-burgundy">
-                              Payment Verification Details
-                            </p>
-                            {form.paymentMethod === 'UPI' && (
+                      {/* UTR & Screenshot Verification Form for UPI */}
+                      {requiresUtrVerification && (
+                        <div className="p-4 sm:p-6 rounded-2xl bg-cream-dark/70 border-2 border-gold/60 space-y-4">
+                          <div>
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <p className="text-xs font-black uppercase tracking-wider text-burgundy">
+                                Payment Verification Details
+                              </p>
                               <span className="text-[11px] font-mono font-bold text-burgundy bg-white px-2.5 py-0.5 rounded-lg border border-gold-light">
                                 Paid to:{' '}
                                 {upiTarget === 'alternate'
-                                  ? `Alternate (${trimmedSecondaryUpi})`
-                                  : `Primary (${paymentSettings.upiId})`}
+                                  ? `Alternate (${secondaryUpiId})`
+                                  : `Primary (${primaryUpiId})`}
                               </span>
-                            )}
-                          </div>
-                          <p className="text-[11px] text-stone-600 mt-0.5">
-                            After completing payment, submit your UTR / Transaction reference below.
-                            Your order will be saved as <strong>Pending verification</strong>.
-                          </p>
-                        </div>
-
-                        <div className="space-y-1.5">
-                          <label className="text-xs font-bold text-burgundy block">
-                            UTR / Transaction Reference ID *
-                          </label>
-                          <input
-                            type="text"
-                            placeholder="e.g. 412389123456 or NEFT240114..."
-                            value={utrNumber}
-                            onChange={(e) => setUtrNumber(e.target.value)}
-                            className={`input-field bg-white font-mono text-sm tracking-wider ${
-                              utrValidationError ? 'border-red-400' : ''
-                            }`}
-                            maxLength={40}
-                          />
-                          {utrValidationError && (
-                            <p className="text-[11px] font-bold text-red-600">{utrValidationError}</p>
-                          )}
-                        </div>
-
-                        <div className="space-y-2">
-                          <div className="flex items-center justify-between">
-                            <label className="text-xs font-bold text-burgundy">
-                              Payment Screenshot (Optional)
-                            </label>
-                            <span className="text-[10px] text-stone-500">PNG/JPG/WebP up to 5 MB</span>
-                          </div>
-
-                          {screenshotPreview ? (
-                            <div className="flex items-center gap-3 p-3 rounded-xl bg-white border border-gold-light">
-                              <img
-                                src={screenshotPreview}
-                                alt="Selected payment screenshot"
-                                className="w-16 h-16 rounded-lg object-cover border border-gold-light shrink-0"
-                              />
-                              <div className="flex-1 min-w-0">
-                                <p className="text-xs font-bold text-burgundy truncate">
-                                  {screenshotFile?.name || 'Payment screenshot'}
-                                </p>
-                                <p className="text-[10px] text-emerald-700 font-semibold mt-0.5 inline-flex items-center gap-1">
-                                  <ImageIcon className="w-3 h-3" /> Ready to upload with order
-                                </p>
-                              </div>
-                              <button
-                                type="button"
-                                onClick={clearScreenshot}
-                                className="p-2 rounded-lg bg-red-50 text-red-600 hover:bg-red-100"
-                                aria-label="Remove screenshot"
-                              >
-                                <Trash2 className="w-4 h-4" />
-                              </button>
                             </div>
-                          ) : (
-                            <label className="flex items-center justify-center gap-2 p-3.5 rounded-xl border-2 border-dashed border-gold-light hover:border-burgundy bg-white cursor-pointer text-xs font-bold text-burgundy transition-colors">
-                              <Upload className="w-4 h-4 text-gold" />
-                              <span>Attach Payment Receipt Screenshot</span>
-                              <input
-                                type="file"
-                                accept="image/png,image/jpeg,image/webp"
-                                onChange={handleScreenshotChange}
-                                className="hidden"
-                              />
-                            </label>
-                          )}
-                        </div>
-                      </div>
-                    )}
-
-                    {/* Stripe */}
-                    {paymentSettings.enableStripe && (
-                      <div
-                        className={`p-4 sm:p-6 rounded-2xl border-2 transition-all ${
-                          form.paymentMethod === 'STRIPE'
-                            ? 'border-burgundy bg-cream-dark shadow-sm ring-1 ring-burgundy/20'
-                            : 'border-gold-light hover:border-gold bg-white'
-                        }`}
-                      >
-                        <label className="flex items-center justify-between gap-3 cursor-pointer">
-                          <div className="flex items-center gap-3 sm:gap-4 min-w-0">
-                            <div className="w-10 h-10 sm:w-12 sm:h-12 bg-white rounded-xl flex items-center justify-center text-burgundy shadow-xs border border-gold-light/40 shrink-0">
-                              <CreditCard className="w-5 h-5 sm:w-6 sm:h-6 text-burgundy" />
-                            </div>
-                            <div className="min-w-0">
-                              <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
-                                <p className="font-bold text-sm sm:text-base text-burgundy">
-                                  Pay Online with Card / NetBanking
-                                </p>
-                                <span className="px-2 py-0.5 bg-gold/25 text-burgundy text-[10px] font-black uppercase rounded-full tracking-wider">
-                                  Stripe
-                                </span>
-                              </div>
-                              <p className="text-xs text-text-main/60 mt-0.5">
-                                Credit/Debit Card (Visa, Mastercard, RuPay, Amex), Apple Pay
-                              </p>
-                            </div>
-                          </div>
-                          <input
-                            type="radio"
-                            name="paymentChoice"
-                            value="STRIPE"
-                            checked={form.paymentMethod === 'STRIPE'}
-                            onChange={() => {
-                              setForm((prev) => ({ ...prev, paymentMethod: 'STRIPE' }));
-                              setUpiTarget('primary');
-                            }}
-                            className="w-5 h-5 text-burgundy shrink-0"
-                          />
-                        </label>
-                        {form.paymentMethod === 'STRIPE' && (
-                          <div className="mt-4 pt-4 border-t border-gold-light/60 text-xs text-stone-600 space-y-2">
-                            <div className="flex items-center gap-2 font-bold text-burgundy">
-                              <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
-                              <span>Stripe 256-Bit Encrypted Online Checkout</span>
-                            </div>
-                            <p className="leading-relaxed text-stone-600">
-                              Clicking below opens Stripe&apos;s secure gateway to complete your
-                              transaction with card or bank.
+                            <p className="text-[11px] text-stone-600 mt-0.5">
+                              Pay the exact amount ({formatINR(estimatedTotal)}) via UPI and enter
+                              your UTR (transaction reference) number below to complete your order.
+                              Your order will be saved as <strong>Pending verification</strong>.
                             </p>
                           </div>
-                        )}
-                      </div>
-                    )}
-                  </div>
+
+                          <div className="space-y-1.5">
+                            <label className="text-xs font-bold text-burgundy block">
+                              UTR / Transaction Reference ID *
+                            </label>
+                            <input
+                              type="text"
+                              placeholder="e.g. 412389123456"
+                              value={utrNumber}
+                              onChange={(e) => setUtrNumber(e.target.value)}
+                              className={`input-field bg-white font-mono text-sm tracking-wider ${
+                                utrValidationError ? 'border-red-400' : ''
+                              }`}
+                              maxLength={40}
+                            />
+                            {utrValidationError && (
+                              <p className="text-[11px] font-bold text-red-600">
+                                {utrValidationError}
+                              </p>
+                            )}
+                          </div>
+
+                          <div className="space-y-2">
+                            <div className="flex items-center justify-between">
+                              <label className="text-xs font-bold text-burgundy">
+                                Payment Screenshot (Optional)
+                              </label>
+                              <span className="text-[10px] text-stone-500">
+                                PNG/JPG/WebP up to 5 MB
+                              </span>
+                            </div>
+
+                            {screenshotPreview ? (
+                              <div className="flex items-center gap-3 p-3 rounded-xl bg-white border border-gold-light">
+                                <img
+                                  src={screenshotPreview}
+                                  alt="Selected payment screenshot"
+                                  className="w-16 h-16 rounded-lg object-cover border border-gold-light shrink-0"
+                                />
+                                <div className="flex-1 min-w-0">
+                                  <p className="text-xs font-bold text-burgundy truncate">
+                                    {screenshotFile?.name || 'Payment screenshot'}
+                                  </p>
+                                  <p className="text-[10px] text-emerald-700 font-semibold mt-0.5 inline-flex items-center gap-1">
+                                    <ImageIcon className="w-3 h-3" /> Ready to upload with order
+                                  </p>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={clearScreenshot}
+                                  className="p-2 rounded-lg bg-red-50 text-red-600 hover:bg-red-100"
+                                  aria-label="Remove screenshot"
+                                >
+                                  <Trash2 className="w-4 h-4" />
+                                </button>
+                              </div>
+                            ) : (
+                              <label className="flex items-center justify-center gap-2 p-3.5 rounded-xl border-2 border-dashed border-gold-light hover:border-burgundy bg-white cursor-pointer text-xs font-bold text-burgundy transition-colors">
+                                <Upload className="w-4 h-4 text-gold" />
+                                <span>Attach Payment Receipt Screenshot</span>
+                                <input
+                                  type="file"
+                                  accept="image/png,image/jpeg,image/webp"
+                                  onChange={handleScreenshotChange}
+                                  className="hidden"
+                                />
+                              </label>
+                            )}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
 
                 <div className="bg-cream-dark p-4 sm:p-6 rounded-2xl flex items-start gap-3 sm:gap-4">
                   <ShieldCheck className="w-5 h-5 sm:w-6 sm:h-6 text-gold shrink-0 mt-0.5" />
                   <div className="space-y-1">
                     <p className="text-xs sm:text-sm font-bold text-burgundy">
-                      Secure & Verified Gift Orders
+                      Server-Verified Pricing &amp; Stock
                     </p>
                     <p className="text-xs text-text-main/60 leading-relaxed">
-                      Direct UPI and bank transfer payments are quickly verified by our Mumbai
-                      studio team against your submitted UTR reference.
+                      Every order&apos;s item prices, loyalty discount, stock availability, and total
+                      are calculated and reserved atomically on the server at checkout.
                     </p>
                   </div>
                 </div>
@@ -1536,7 +1418,8 @@ export const CheckoutPage: React.FC = () => {
                         Sign In Required to Place &amp; Track Your Order
                       </p>
                       <p className="text-[11px] text-stone-600">
-                        Sign in with Google or your Gift Gallery account so your order and payment receipt stay securely linked to you.
+                        Sign in with Google or your Gift Gallery account so your order and payment
+                        receipt stay securely linked to you.
                       </p>
                     </div>
                     <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -1567,7 +1450,7 @@ export const CheckoutPage: React.FC = () => {
                   <button
                     type="button"
                     onClick={handlePlaceOrder}
-                    disabled={submitting || enabledMethods.length === 0}
+                    disabled={submitting || loadingPaymentSettings || enabledMethods.length === 0}
                     className="btn-primary w-full h-14 sm:h-16 text-base sm:text-lg flex items-center justify-center gap-2 disabled:opacity-50"
                   >
                     {submitting ? (
@@ -1576,19 +1459,15 @@ export const CheckoutPage: React.FC = () => {
                         <span>
                           {uploadingScreenshot
                             ? 'Uploading Payment Screenshot...'
-                            : form.paymentMethod === 'STRIPE'
-                              ? 'Connecting to Stripe...'
-                              : 'Submitting Order...'}
+                            : 'Submitting Order...'}
                         </span>
                       </>
                     ) : (
                       <>
                         <span>
-                          {form.paymentMethod === 'STRIPE'
-                            ? `Pay ${formatINR(finalTotal)} with Stripe`
-                            : requiresUtrVerification
-                              ? `Submit ${formatINR(finalTotal)} Payment for Verification`
-                              : `Confirm ${formatINR(finalTotal)} Order`}
+                          {requiresUtrVerification
+                            ? `Submit ${formatINR(estimatedTotal)} Payment for Verification`
+                            : `Confirm COD Order (${formatINR(estimatedTotal)})`}
                         </span>
                         <ArrowRight className="w-5 h-5" />
                       </>
@@ -1635,28 +1514,36 @@ export const CheckoutPage: React.FC = () => {
                   {formatINR(subtotal)}
                 </span>
               </div>
-              {pointsDiscount > 0 && (
+              <div className="flex justify-between text-sm">
+                <span className="font-bold text-text-main/70">Delivery Charges</span>
+                <span className="font-sans font-bold text-emerald-700 tabular-nums">
+                  FREE (₹0)
+                </span>
+              </div>
+              {estimatedDiscount > 0 && (
                 <div className="flex justify-between text-sm text-emerald-700">
                   <span className="font-bold">Loyalty Points ({pointsToRedeem} pts)</span>
                   <span className="font-sans font-bold tabular-nums">
-                    -{formatINR(pointsDiscount)}
+                    -{formatINR(estimatedDiscount)}
                   </span>
                 </div>
               )}
               <div className="flex justify-between text-lg font-serif font-black text-burgundy pt-3 border-t border-gold-light">
-                <span>Total</span>
+                <span>Estimated Total</span>
                 <span className="text-xl font-sans font-black tabular-nums">
-                  {formatINR(finalTotal)}
+                  {formatINR(estimatedTotal)}
                 </span>
               </div>
 
-              {user && pointsEarned > 0 && (
+              {user && estimatedPointsEarned > 0 && (
                 <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-between text-xs text-emerald-800">
                   <span className="flex items-center gap-1.5 font-bold">
                     <Sparkles className="w-3.5 h-3.5 text-emerald-600" />
                     Rewards on this order
                   </span>
-                  <span className="font-sans font-black tabular-nums">+{pointsEarned} pts</span>
+                  <span className="font-sans font-black tabular-nums">
+                    +{estimatedPointsEarned} pts
+                  </span>
                 </div>
               )}
             </div>

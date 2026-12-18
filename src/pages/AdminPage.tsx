@@ -30,16 +30,15 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import { collection, getDocs } from 'firebase/firestore';
 import { AdminLoginScreen } from '../components/admin/AdminLoginScreen';
 import { AppointmentsPanel } from '../components/admin/AppointmentsPanel';
 import { OrdersPanel } from '../components/admin/OrdersPanel';
 import { PaymentSettingsPanel } from '../components/admin/PaymentSettingsPanel';
 import { SeoSettingsPanel } from '../components/admin/SeoSettingsPanel';
 import { ShippingSettingsPanel } from '../components/admin/ShippingSettingsPanel';
+import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { CATEGORIES, OCCASIONS } from '../data/storeConfig';
-import { auth, db } from '../lib/firebase';
 import { getSupabaseClient } from '../lib/supabase';
 import {
   bulkCreateProducts,
@@ -57,6 +56,10 @@ import {
   uploadProductImages,
   validateProductInput,
 } from '../services/productService';
+import {
+  fetchAdminOrders,
+  syncAdminCategories,
+} from '../services/supabaseApiService';
 import { BulkImportRow, Order, Product, ProductInput } from '../types/store';
 import {
   extractErrorMessage,
@@ -141,13 +144,34 @@ type AdminTab =
   | 'categories';
 
 export const AdminPage: React.FC = () => {
+  const { user, isAdmin, loading: authLoading, logout } = useAuth();
   const [adminSession, setAdminSession] = useState<Session | null>(null);
   const [checkingSession, setCheckingSession] = useState(true);
+  const [firebaseAdminVerified, setFirebaseAdminVerified] = useState(false);
+  const [checkingFirebaseAdmin, setCheckingFirebaseAdmin] = useState(true);
   const [sessionError, setSessionError] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
     let unsubscribe: (() => void) | undefined;
+
+    const verifySupabaseAdminSession = async (
+      client: Awaited<ReturnType<typeof getSupabaseClient>>,
+      candidate: Session | null
+    ): Promise<Session | null> => {
+      if (!candidate?.access_token) return null;
+      try {
+        const res = await fetch('/api/admin/me', {
+          method: 'GET',
+          headers: { Authorization: `Bearer ${candidate.access_token}` },
+        });
+        if (res.ok) return candidate;
+        await client.auth.signOut().catch(() => {});
+        return null;
+      } catch {
+        return null;
+      }
+    };
 
     getSupabaseClient()
       .then(async (client) => {
@@ -157,13 +181,20 @@ export const AdminPage: React.FC = () => {
           console.warn('[Supabase Admin Auth] Session check failed:', error);
           setSessionError(error.message || 'Unable to verify Supabase session.');
         }
-        setAdminSession(data.session ?? null);
+        const verifiedSession = await verifySupabaseAdminSession(client, data.session ?? null);
+        if (!active) return;
+        setAdminSession(verifiedSession);
         setCheckingSession(false);
 
         const { data: listener } = client.auth.onAuthStateChange((_event, nextSession) => {
-          if (active) {
-            setAdminSession(nextSession ?? null);
+          if (!active) return;
+          if (!nextSession) {
+            setAdminSession(null);
+            return;
           }
+          void verifySupabaseAdminSession(client, nextSession).then((verified) => {
+            if (active) setAdminSession(verified);
+          });
         });
         unsubscribe = () => listener.subscription.unsubscribe();
       })
@@ -181,18 +212,69 @@ export const AdminPage: React.FC = () => {
     };
   }, []);
 
-  if (checkingSession) {
+  useEffect(() => {
+    let active = true;
+
+    if (authLoading) {
+      setCheckingFirebaseAdmin(true);
+      return () => {
+        active = false;
+      };
+    }
+
+    if (!user || !isAdmin) {
+      setFirebaseAdminVerified(false);
+      setCheckingFirebaseAdmin(false);
+      return () => {
+        active = false;
+      };
+    }
+
+    setCheckingFirebaseAdmin(true);
+    user
+      .getIdToken()
+      .then(async (idToken) => {
+        const res = await fetch('/api/admin/me', {
+          method: 'GET',
+          headers: { Authorization: `Bearer ${idToken}` },
+        });
+        if (!active) return;
+        if (res.ok) {
+          setFirebaseAdminVerified(true);
+          setSessionError(null);
+        } else {
+          setFirebaseAdminVerified(false);
+          setSessionError('Administrator access could not be verified for this account.');
+        }
+      })
+      .catch(() => {
+        if (!active) return;
+        setFirebaseAdminVerified(false);
+        setSessionError('Unable to verify administrator access with the server.');
+      })
+      .finally(() => {
+        if (active) setCheckingFirebaseAdmin(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [user, isAdmin, authLoading]);
+
+  if (checkingSession || authLoading || checkingFirebaseAdmin) {
     return (
       <div className="min-h-[75vh] bg-cream flex flex-col items-center justify-center gap-3 px-4">
         <Loader2 className="w-8 h-8 animate-spin text-burgundy" />
         <p className="text-xs font-bold uppercase tracking-widest text-stone-500">
-          Checking Supabase admin session...
+          Verifying administrator access...
         </p>
       </div>
     );
   }
 
-  if (!adminSession) {
+  const hasAdminAccess = firebaseAdminVerified || Boolean(adminSession);
+
+  if (!hasAdminAccess) {
     return (
       <div>
         {sessionError && (
@@ -211,17 +293,29 @@ export const AdminPage: React.FC = () => {
   return (
     <AdminDashboard
       adminSession={adminSession}
-      onSignedOut={() => setAdminSession(null)}
+      firebaseAdminEmail={firebaseAdminVerified ? user?.email || null : null}
+      onSignedOut={async () => {
+        setAdminSession(null);
+        setFirebaseAdminVerified(false);
+        if (user) {
+          await logout();
+        }
+      }}
     />
   );
 };
 
 interface AdminDashboardProps {
-  adminSession: Session;
-  onSignedOut: () => void;
+  adminSession: Session | null;
+  firebaseAdminEmail: string | null;
+  onSignedOut: () => void | Promise<void>;
 }
 
-const AdminDashboard: React.FC<AdminDashboardProps> = ({ adminSession, onSignedOut }) => {
+const AdminDashboard: React.FC<AdminDashboardProps> = ({
+  adminSession,
+  firebaseAdminEmail,
+  onSignedOut,
+}) => {
   const { showToast } = useToast();
   const [searchParams, setSearchParams] = useSearchParams();
 
@@ -241,6 +335,8 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ adminSession, onSignedO
 
   const [products, setProducts] = useState<Product[]>([]);
   const [orders, setOrders] = useState<Order[]>([]);
+  const [loadingOrders, setLoadingOrders] = useState(true);
+  const [ordersError, setOrdersError] = useState<string | null>(null);
   const [activeTab, setActiveTabState] = useState<AdminTab>(defaultTab);
   const [loadingProducts, setLoadingProducts] = useState(true);
   const [productsError, setProductsError] = useState<string | null>(null);
@@ -313,18 +409,19 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ adminSession, onSignedO
   }, []);
 
   const loadOrders = useCallback(async () => {
-    if (!auth.currentUser) {
-      setOrders([]);
-      return;
-    }
+    setLoadingOrders(true);
+    setOrdersError(null);
     try {
-      const snap = await getDocs(collection(db, 'orders'));
-      const list = snap.docs
-        .map((d) => ({ id: d.id, ...(d.data() as Omit<Order, 'id'>) }))
-        .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
-      setOrders(list);
-    } catch {
-      // Orders tab handles its own empty/error state if Firebase isn't signed in
+      const supaOrders = await fetchAdminOrders();
+      supaOrders.sort(
+        (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+      );
+      setOrders(supaOrders);
+    } catch (err) {
+      const msg = extractErrorMessage(err) || 'Failed to load orders from Supabase.';
+      setOrdersError(msg);
+    } finally {
+      setLoadingOrders(false);
     }
   }, []);
 
@@ -336,9 +433,11 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ adminSession, onSignedO
   const handleSignOut = async () => {
     setSigningOut(true);
     try {
-      const client = await getSupabaseClient();
-      await client.auth.signOut();
-      onSignedOut();
+      if (adminSession) {
+        const client = await getSupabaseClient();
+        await client.auth.signOut();
+      }
+      await onSignedOut();
       showToast('Signed out of Admin Panel.');
     } catch (err) {
       showToast(extractErrorMessage(err), 'error');
@@ -832,12 +931,14 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ adminSession, onSignedO
               </p>
             </div>
             <div className="flex items-center gap-3">
-              {adminSession.user.email && (
+              {(firebaseAdminEmail || adminSession?.user?.email) && (
                 <div className="px-3.5 py-2 rounded-2xl bg-white/10 border border-white/15 text-xs">
                   <span className="text-white/60 block text-[9px] font-black uppercase tracking-wider">
-                    Supabase Admin
+                    {firebaseAdminEmail ? 'Verified Store Admin' : 'Supabase Admin'}
                   </span>
-                  <span className="font-bold text-gold">{adminSession.user.email}</span>
+                  <span className="font-bold text-gold">
+                    {firebaseAdminEmail || adminSession?.user?.email}
+                  </span>
                 </div>
               )}
               <button
@@ -1753,7 +1854,12 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ adminSession, onSignedO
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -12 }}
             >
-              <OrdersPanel orders={orders} onReload={loadOrders} />
+              <OrdersPanel
+                orders={orders}
+                loadingOrders={loadingOrders}
+                ordersError={ordersError}
+                onReload={loadOrders}
+              />
             </motion.div>
           )}
 
@@ -1812,8 +1918,6 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ adminSession, onSignedO
                   type="button"
                   onClick={async () => {
                     try {
-                      const client = await getSupabaseClient();
-                      const now = new Date().toISOString();
                       const rows = CATEGORIES.map((cat, index) => ({
                         name: cat.name,
                         slug: cat.slug,
@@ -1821,14 +1925,8 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ adminSession, onSignedO
                         image_url: cat.image || '',
                         display_order: index,
                         is_active: true,
-                        updated_at: now,
                       }));
-                      const { error } = await client
-                        .from('product_categories')
-                        .upsert(rows, { onConflict: 'slug' });
-                      if (error) {
-                        throw new Error(error.message || 'Failed to sync categories to Supabase');
-                      }
+                      await syncAdminCategories(rows);
                       showToast('Gallery categories synced to Supabase!');
                       await loadProducts();
                     } catch (err) {
@@ -2242,7 +2340,7 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ adminSession, onSignedO
                         Product Images ({formState.images.length} / 10) *
                       </label>
                       <p className="text-[11px] text-stone-500">
-                        Upload multiple photos to Firebase Cloud Storage or add image URLs. The
+                        Upload JPG, PNG, WebP, or GIF photos (max 5 MB each) or add image URLs. The
                         first photo is the cover image.
                       </p>
                     </div>
@@ -2262,7 +2360,7 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ adminSession, onSignedO
                         type="file"
                         multiple
                         className="hidden"
-                        accept="image/*"
+                        accept="image/jpeg,image/png,image/webp,image/gif"
                         onChange={handleImageUpload}
                         disabled={uploadingImages || formState.images.length >= 10}
                       />
@@ -2444,7 +2542,8 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ adminSession, onSignedO
                       Bulk Import Products
                     </h2>
                     <p className="text-[11px] text-stone-500">
-                      Upload a .CSV, .XLSX, or .XLS spreadsheet to add multiple products cleanly.
+                      Upload a .CSV or .XLSX spreadsheet (max 3 MB, up to 500 rows) to add multiple
+                      products cleanly.
                     </p>
                   </div>
                 </div>
@@ -2497,14 +2596,14 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ adminSession, onSignedO
                   <p className="text-sm font-bold text-burgundy mt-2">
                     {bulkFileName
                       ? `Selected: ${bulkFileName}`
-                      : 'Click to upload CSV or Excel (.xlsx / .xls) file'}
+                      : 'Click to upload CSV or Excel (.xlsx) file (max 3 MB, up to 500 rows)'}
                   </p>
                   <p className="text-xs text-stone-500 mt-1">
                     Duplicate SKUs and invalid prices/stock are flagged automatically before import.
                   </p>
                   <input
                     type="file"
-                    accept=".csv,.xlsx,.xls,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel"
+                    accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
                     onChange={handleBulkFileChange}
                     className="hidden"
                   />

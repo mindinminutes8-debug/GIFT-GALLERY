@@ -1,9 +1,11 @@
 import { collection, doc, getDocs, query, setDoc, where } from 'firebase/firestore';
-import * as XLSX from 'xlsx';
+import { readSheet } from 'read-excel-file/browser';
+import writeXlsxFile from 'write-excel-file/browser';
 import { CATALOG_ADDITIONS } from '../data/catalogAdditions';
 import { CATEGORIES } from '../data/storeConfig';
 import { auth, db } from '../lib/firebase';
 import { getSupabaseClient, getSupabaseProjectUrl } from '../lib/supabase';
+import { getAdminBearerToken } from './supabaseApiService';
 import { BulkImportRow, Product, ProductInput } from '../types/store';
 import {
   getDiscountPercent,
@@ -125,6 +127,51 @@ function isSupabasePermissionError(error: { code?: string; message?: string } | 
   return error.code === '42501' || msg.includes('permission denied') || msg.includes('row-level security');
 }
 
+async function fetchAdminBackendJson<T>(url: string, init?: RequestInit): Promise<T> {
+  const token = await getAdminBearerToken();
+  const res = await fetch(url, {
+    ...init,
+    headers: {
+      'Content-Type': 'application/json',
+      ...(init?.headers || {}),
+      Authorization: `Bearer ${token}`,
+    },
+  });
+  const payload = (await res.json().catch(() => ({}))) as T & { error?: string };
+  if (!res.ok) {
+    throw new Error(payload.error || `Admin request failed with status ${res.status}.`);
+  }
+  return payload;
+}
+
+function supabaseRowToApiProductPayload(row: SupabaseProductRow): Record<string, unknown> {
+  return {
+    id: row.id,
+    name: row.name,
+    sku: row.sku,
+    skuNormalized: row.sku_normalized,
+    description: row.description,
+    price: row.price,
+    oldPrice: row.old_price,
+    discount: row.discount,
+    category: row.category,
+    categorySlug: row.category_slug,
+    subcategorySlug: row.subcategory_slug,
+    occasion: row.occasion,
+    recipient: row.recipient,
+    image: row.image,
+    images: row.images,
+    stock: row.stock,
+    status: row.status,
+    isFeatured: row.is_featured,
+    isBestseller: row.is_bestseller,
+    isPersonalized: row.is_personalized,
+    rating: row.rating,
+    reviewCount: row.review_count,
+    createdAt: row.created_at,
+  };
+}
+
 async function fetchActiveProductsViaApi(): Promise<SupabaseProductRow[]> {
   const res = await fetch('/api/supabase/products', { method: 'GET' });
   const payload = (await res.json().catch(() => ({}))) as {
@@ -151,20 +198,14 @@ async function fetchProductByIdViaApi(
   }
   if (payload.product) return payload.product;
 
-  if (includeInactive && auth.currentUser) {
+  if (includeInactive) {
     try {
-      const token = await auth.currentUser.getIdToken();
-      const adminRes = await fetch('/api/admin/supabase/products', {
-        method: 'GET',
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      if (adminRes.ok) {
-        const adminPayload = (await adminRes.json().catch(() => ({}))) as {
-          products?: SupabaseProductRow[];
-        };
-        const match = (adminPayload.products || []).find((row) => String(row.id) === id);
-        if (match) return match;
-      }
+      const adminPayload = await fetchAdminBackendJson<{ products?: SupabaseProductRow[] }>(
+        '/api/admin/supabase/products',
+        { method: 'GET' }
+      );
+      const match = (adminPayload.products || []).find((row) => String(row.id) === id);
+      if (match) return match;
     } catch {
       // Fall through and return null if admin lookup is unavailable
     }
@@ -238,6 +279,19 @@ export async function fetchProductByIdFromSupabase(
   id: string,
   includeInactive = false
 ): Promise<Product | null> {
+  if (includeInactive) {
+    try {
+      const adminPayload = await fetchAdminBackendJson<{ products?: SupabaseProductRow[] }>(
+        '/api/admin/supabase/products',
+        { method: 'GET' }
+      );
+      const match = (adminPayload.products || []).find((row) => String(row.id) === id);
+      if (match) return mapSupabaseProduct(match);
+    } catch {
+      // Fall back to public storefront lookup if caller is not an authenticated admin
+    }
+  }
+
   const client = await getSupabaseClient();
   let req = client.from('products').select('*').eq('id', id);
   if (!includeInactive) {
@@ -274,10 +328,42 @@ export async function fetchProductByIdFromSupabase(
 
 const MEDIA_COLLECTION = 'productMedia';
 
+export const ALLOWED_PRODUCT_IMAGE_TYPES = new Set([
+  'image/jpeg',
+  'image/jpg',
+  'image/png',
+  'image/webp',
+  'image/gif',
+]);
+const ALLOWED_PRODUCT_IMAGE_EXTENSIONS = new Set(['jpg', 'jpeg', 'png', 'webp', 'gif']);
+export const MAX_PRODUCT_IMAGE_SIZE_BYTES = 5 * 1024 * 1024;
+export const MAX_BULK_FILE_SIZE_BYTES = 3 * 1024 * 1024;
+export const MAX_BULK_ROWS = 500;
+
+export function validateProductImageFile(file: File): void {
+  if (!file || file.size <= 0) {
+    throw new Error(`Image file "${file?.name || 'file'}" is empty.`);
+  }
+  if (file.size > MAX_PRODUCT_IMAGE_SIZE_BYTES) {
+    throw new Error(`"${file.name}" exceeds the 5 MB limit for product images.`);
+  }
+  const mime = (file.type || '').trim().toLowerCase();
+  const extMatch = /\.([a-z0-9]+)$/i.exec(file.name.trim());
+  const ext = extMatch ? extMatch[1].toLowerCase() : '';
+  const mimeOk = mime ? ALLOWED_PRODUCT_IMAGE_TYPES.has(mime) : true;
+  const extOk = ext ? ALLOWED_PRODUCT_IMAGE_EXTENSIONS.has(ext) : Boolean(mime);
+
+  if (!mimeOk || !extOk) {
+    throw new Error(
+      `Unsupported image format for "${file.name}". Only JPG, PNG, WebP, and GIF images are allowed.`
+    );
+  }
+}
+
 export function isValidImageUrl(url: string): boolean {
   const trimmed = url.trim();
   if (!trimmed) return false;
-  if (/^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/i.test(trimmed)) {
+  if (/^data:image\/(jpeg|jpg|png|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(trimmed)) {
     return trimmed.length <= 450_000;
   }
   if (trimmed.length > 2048) return false;
@@ -364,28 +450,6 @@ function generateProductId(): string {
   return `prod_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
 }
 
-function formatSupabaseProductWriteError(
-  error: { code?: string; message?: string; details?: string; hint?: string } | null | undefined,
-  action: string
-): Error {
-  const code = error?.code || '';
-  const msg = error?.message || `Failed to ${action} in Supabase.`;
-  const lower = msg.toLowerCase();
-
-  if (code === '23505' || lower.includes('duplicate key')) {
-    return new Error('A product with this SKU already exists in Supabase. Please use a unique SKU.');
-  }
-  if (code === '42501' || lower.includes('permission denied') || lower.includes('row-level security')) {
-    return new Error(
-      `Supabase blocked this action (${action}) due to RLS or table permissions. Make sure your signed-in admin account has write permissions/RLS policy on public.products. (${msg})`
-    );
-  }
-  if (code === '23514' || lower.includes('check constraint')) {
-    return new Error(`Validation failed in Supabase (${action}): ${msg}`);
-  }
-  return new Error(`Supabase error (${action}): ${msg}`);
-}
-
 function buildSupabaseProductRow(id: string, input: ProductInput, isCreate = false): SupabaseProductRow {
   const category = CATEGORIES.find((c) => c.slug === input.categorySlug);
   const price = Math.round(Number(input.price) * 100) / 100;
@@ -445,22 +509,15 @@ export async function isSkuDuplicate(sku: string, excludeId?: string): Promise<b
   const normalized = normalizeSku(sku);
   if (!normalized) return false;
 
-  const client = await getSupabaseClient();
-  const { data, error } = await client
-    .from('products')
-    .select('id')
-    .eq('sku_normalized', normalized)
-    .limit(5);
-
-  if (error) {
-    console.warn('[Supabase] SKU duplicate check failed:', {
-      url: getSupabaseProjectUrl(),
-      error,
-    });
-    throw formatSupabaseProductWriteError(error, 'check duplicate SKU');
-  }
-
-  return (data || []).some((row) => String(row.id) !== excludeId);
+  const payload = await fetchAdminBackendJson<{ products?: SupabaseProductRow[] }>(
+    '/api/admin/supabase/products',
+    { method: 'GET' }
+  );
+  return (payload.products || []).some(
+    (row) =>
+      normalizeSku(String(row.sku_normalized || row.sku || '')) === normalized &&
+      String(row.id) !== excludeId
+  );
 }
 
 function compressImageToDataUrl(
@@ -546,6 +603,9 @@ export async function uploadProductImages(
   onProgress?: (pct: number) => void
 ): Promise<string[]> {
   if (!files || files.length === 0) return [];
+  for (const file of files) {
+    validateProductImageFile(file);
+  }
   const skuFolder = normalizeSku(sku || 'CATALOG').replace(/[^A-Z0-9_-]/g, '') || 'CATALOG';
   const urls: string[] = [];
 
@@ -593,21 +653,11 @@ export function subscribeActiveProducts(
 }
 
 export async function fetchAllProductsFromSupabase(): Promise<Product[]> {
-  const client = await getSupabaseClient();
-  const { data, error } = await client
-    .from('products')
-    .select('*')
-    .order('created_at', { ascending: false });
-
-  if (error) {
-    console.warn('[Supabase Admin] Fetch all products failed:', {
-      url: getSupabaseProjectUrl(),
-      error,
-    });
-    throw formatSupabaseProductWriteError(error, 'load products');
-  }
-
-  const mapped = ((data || []) as SupabaseProductRow[])
+  const payload = await fetchAdminBackendJson<{ products?: SupabaseProductRow[] }>(
+    '/api/admin/supabase/products',
+    { method: 'GET' }
+  );
+  const mapped = (payload.products || [])
     .map((row) => mapSupabaseProduct(row))
     .filter((p) => p.categorySlug !== 'flowers-cakes');
 
@@ -648,23 +698,15 @@ export async function createProduct(
 
   const id = generateProductId();
   const row = buildSupabaseProductRow(id, input, true);
-  const client = await getSupabaseClient();
 
-  const { data, error } = await client
-    .from('products')
-    .insert(row)
-    .select('*')
-    .single();
-
-  if (error) {
-    console.warn('[Supabase Admin] Create product failed:', {
-      url: getSupabaseProjectUrl(),
-      error,
-    });
-    throw formatSupabaseProductWriteError(error, 'create product');
-  }
-
-  return mapSupabaseProduct((data || row) as SupabaseProductRow);
+  const payload = await fetchAdminBackendJson<{ ok: boolean; product?: SupabaseProductRow }>(
+    '/api/admin/supabase/products',
+    {
+      method: 'POST',
+      body: JSON.stringify({ product: supabaseRowToApiProductPayload(row) }),
+    }
+  );
+  return mapSupabaseProduct((payload.product || row) as SupabaseProductRow);
 }
 
 export async function updateProduct(
@@ -680,32 +722,14 @@ export async function updateProduct(
   }
 
   const row = buildSupabaseProductRow(id, input, false);
-  const { id: _ignoreId, created_at: _ignoreCreatedAt, ...updateFields } = row;
-  const client = await getSupabaseClient();
-
-  const { data, error } = await client
-    .from('products')
-    .update(updateFields)
-    .eq('id', id)
-    .select('*')
-    .maybeSingle();
-
-  if (error) {
-    console.warn('[Supabase Admin] Update product failed:', {
-      url: getSupabaseProjectUrl(),
-      productId: id,
-      error,
-    });
-    throw formatSupabaseProductWriteError(error, 'update product');
-  }
-
-  if (!data) {
-    throw new Error(
-      'No product row was updated in Supabase. Verify your signed-in admin account has UPDATE permission on public.products.'
-    );
-  }
-
-  return mapSupabaseProduct(data as SupabaseProductRow);
+  const payload = await fetchAdminBackendJson<{ ok: boolean; product?: SupabaseProductRow }>(
+    '/api/admin/supabase/products',
+    {
+      method: 'POST',
+      body: JSON.stringify({ product: supabaseRowToApiProductPayload(row) }),
+    }
+  );
+  return mapSupabaseProduct((payload.product || row) as SupabaseProductRow);
 }
 
 export async function patchProductFields(
@@ -721,70 +745,100 @@ export async function patchProductFields(
     is_personalized: boolean;
   }>
 ): Promise<Product> {
-  const client = await getSupabaseClient();
-  const { data, error } = await client
-    .from('products')
-    .update({
-      ...fields,
-      updated_at: new Date().toISOString(),
-    })
-    .eq('id', id)
-    .select('*')
-    .maybeSingle();
-
-  if (error) {
-    console.warn('[Supabase Admin] Patch product failed:', {
-      url: getSupabaseProjectUrl(),
-      productId: id,
-      error,
-    });
-    throw formatSupabaseProductWriteError(error, 'update product');
-  }
-
-  if (!data) {
-    throw new Error(
-      'Unable to save changes to Supabase. Verify your signed-in admin account has UPDATE permission on public.products.'
+  try {
+    const res = await fetchAdminBackendJson<{ ok: boolean; product?: SupabaseProductRow }>(
+      `/api/admin/supabase/products/${encodeURIComponent(id)}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ fields }),
+      }
     );
+    if (res.product) {
+      return mapSupabaseProduct(res.product);
+    }
+  } catch (err) {
+    // If the item is a bundled catalog addition not yet persisted in Supabase, upsert it once via the server admin API
+    const msg = err instanceof Error ? err.message.toLowerCase() : '';
+    if (!msg.includes('not found')) {
+      throw err;
+    }
   }
 
-  return mapSupabaseProduct(data as SupabaseProductRow);
+  const all = await fetchAllProductsFromSupabase();
+  const existing = all.find((item) => item.id === id);
+  if (!existing) {
+    throw new Error('Product not found in catalog.');
+  }
+  const mergedPayload: Record<string, unknown> = {
+    id: existing.id,
+    name: existing.name,
+    sku: existing.sku,
+    skuNormalized: existing.skuNormalized,
+    description: existing.description,
+    price: fields.price !== undefined ? fields.price : existing.price,
+    oldPrice: fields.old_price !== undefined ? fields.old_price : existing.oldPrice ?? null,
+    discount: fields.discount !== undefined ? fields.discount : existing.discount,
+    category: existing.category,
+    categorySlug: existing.categorySlug,
+    subcategorySlug: existing.subcategorySlug,
+    occasion: existing.occasion,
+    recipient: existing.recipient,
+    image: existing.image,
+    images: existing.images,
+    stock: fields.stock !== undefined ? fields.stock : existing.stock,
+    status: fields.status !== undefined ? fields.status : existing.status,
+    isFeatured: fields.is_featured !== undefined ? fields.is_featured : existing.isFeatured,
+    isBestseller:
+      fields.is_bestseller !== undefined ? fields.is_bestseller : existing.isBestseller,
+    isPersonalized:
+      fields.is_personalized !== undefined ? fields.is_personalized : existing.isPersonalized,
+    rating: existing.rating,
+    reviewCount: existing.reviewCount,
+    createdAt: existing.createdAt,
+  };
+  const res = await fetchAdminBackendJson<{ ok: boolean; product?: SupabaseProductRow }>(
+    '/api/admin/supabase/products',
+    {
+      method: 'POST',
+      body: JSON.stringify({ product: mergedPayload }),
+    }
+  );
+  if (res.product) {
+    return mapSupabaseProduct(res.product);
+  }
+  const nextStatus: 'active' | 'inactive' =
+    mergedPayload.status === 'inactive' ? 'inactive' : 'active';
+  return {
+    ...existing,
+    price: Number(mergedPayload.price),
+    oldPrice:
+      mergedPayload.oldPrice !== null && mergedPayload.oldPrice !== undefined
+        ? Number(mergedPayload.oldPrice)
+        : undefined,
+    discount: Number(mergedPayload.discount),
+    stock: Number(mergedPayload.stock),
+    status: nextStatus,
+    isFeatured: Boolean(mergedPayload.isFeatured),
+    isBestseller: Boolean(mergedPayload.isBestseller),
+    isPersonalized: Boolean(mergedPayload.isPersonalized),
+    updatedAt: new Date().toISOString(),
+  };
 }
 
 export async function deleteProduct(id: string): Promise<void> {
-  const client = await getSupabaseClient();
-  const { data, error } = await client
-    .from('products')
-    .delete()
-    .eq('id', id)
-    .select('id');
-
-  if (error) {
-    console.warn('[Supabase Admin] Delete product failed:', {
-      url: getSupabaseProjectUrl(),
-      productId: id,
-      error,
-    });
-    throw formatSupabaseProductWriteError(error, 'delete product');
-  }
-
-  if (!data || data.length === 0) {
-    throw new Error(
-      'Product was not deleted in Supabase. Verify your signed-in admin account has DELETE permission on public.products.'
-    );
-  }
+  await fetchAdminBackendJson<{ ok: boolean }>(
+    `/api/admin/supabase/products/${encodeURIComponent(id)}`,
+    { method: 'DELETE' }
+  );
 }
 
 export async function deleteProductsByIds(ids: string[]): Promise<void> {
   if (ids.length === 0) return;
-  const client = await getSupabaseClient();
-  const { error } = await client.from('products').delete().in('id', ids);
-
-  if (error) {
-    console.warn('[Supabase Admin] Clear products failed:', {
-      url: getSupabaseProjectUrl(),
-      error,
+  for (let i = 0; i < ids.length; i += 500) {
+    await fetchAdminBackendJson<{ ok: boolean }>('/api/admin/supabase/products/bulk-delete', {
+      method: 'POST',
+      body: JSON.stringify({ ids: ids.slice(i, i + 500) }),
     });
-    throw formatSupabaseProductWriteError(error, 'delete products');
   }
 }
 
@@ -825,18 +879,112 @@ function pickRowValue(row: Record<string, unknown>, keys: string[]): string {
   return '';
 }
 
+function parseCsvGrid(text: string): string[][] {
+  const normalized = text.replace(/^\uFEFF/, '');
+  const rows: string[][] = [];
+  let currentRow: string[] = [];
+  let currentCell = '';
+  let inQuotes = false;
+
+  for (let i = 0; i < normalized.length; i++) {
+    const ch = normalized[i];
+    if (inQuotes) {
+      if (ch === '"') {
+        if (normalized[i + 1] === '"') {
+          currentCell += '"';
+          i += 1;
+        } else {
+          inQuotes = false;
+        }
+      } else {
+        currentCell += ch;
+      }
+    } else if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === ',') {
+      currentRow.push(currentCell);
+      currentCell = '';
+    } else if (ch === '\r' || ch === '\n') {
+      if (ch === '\r' && normalized[i + 1] === '\n') {
+        i += 1;
+      }
+      currentRow.push(currentCell);
+      rows.push(currentRow);
+      currentRow = [];
+      currentCell = '';
+    } else {
+      currentCell += ch;
+    }
+  }
+
+  if (currentCell.length > 0 || currentRow.length > 0) {
+    currentRow.push(currentCell);
+    rows.push(currentRow);
+  }
+
+  return rows;
+}
+
+const DANGEROUS_HEADER_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
 export async function parseBulkProductsFile(
   file: File,
   existingProducts: Product[]
 ): Promise<BulkImportRow[]> {
-  const workbook = XLSX.read(await file.arrayBuffer(), { type: 'array' });
-  const sheetName = workbook.SheetNames[0];
-  if (!sheetName) throw new Error('The uploaded file contains no worksheets.');
+  if (!file || file.size <= 0) {
+    throw new Error('The uploaded file is empty.');
+  }
+  if (file.size > MAX_BULK_FILE_SIZE_BYTES) {
+    throw new Error('Bulk upload files cannot exceed 3 MB.');
+  }
 
-  const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(workbook.Sheets[sheetName], {
-    defval: '',
+  const lowerName = file.name.trim().toLowerCase();
+  if (lowerName.endsWith('.xls')) {
+    throw new Error(
+      'Legacy .xls files are not supported. Please save the spreadsheet as .xlsx or .csv and upload again.'
+    );
+  }
+
+  let rawGrid: string[][];
+  if (lowerName.endsWith('.csv') || file.type === 'text/csv') {
+    rawGrid = parseCsvGrid(await file.text());
+  } else if (
+    lowerName.endsWith('.xlsx') ||
+    file.type === 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+  ) {
+    const sheetRows = await readSheet(file);
+    rawGrid = sheetRows.map((row) =>
+      row.map((cell) => {
+        if (cell === null || cell === undefined) return '';
+        if (cell instanceof Date) return cell.toISOString();
+        return String(cell);
+      })
+    );
+  } else {
+    throw new Error('Unsupported file format. Please upload a .csv or .xlsx file.');
+  }
+
+  const nonEmptyRows = rawGrid.filter((row) => row.some((cell) => cell.trim() !== ''));
+  if (nonEmptyRows.length < 2) {
+    throw new Error('No product rows found in the uploaded file.');
+  }
+
+  const headers = nonEmptyRows[0].map((cell) => cell.trim());
+  const dataRows = nonEmptyRows.slice(1);
+  if (dataRows.length > MAX_BULK_ROWS) {
+    throw new Error(
+      `Bulk upload is limited to ${MAX_BULK_ROWS} rows per file (found ${dataRows.length}). Please split the file into smaller batches.`
+    );
+  }
+
+  const rows: Record<string, unknown>[] = dataRows.map((cells) => {
+    const record: Record<string, unknown> = Object.create(null);
+    headers.forEach((header, idx) => {
+      if (!header || DANGEROUS_HEADER_KEYS.has(header)) return;
+      record[header] = cells[idx] ?? '';
+    });
+    return record;
   });
-  if (rows.length === 0) throw new Error('No product rows found in the uploaded file.');
 
   const existingSkus = new Set(existingProducts.map((p) => normalizeSku(p.sku)));
   const seenSkus = new Set<string>();
@@ -939,26 +1087,25 @@ export async function parseBulkProductsFile(
 
 export async function bulkCreateProducts(inputs: ProductInput[]): Promise<Product[]> {
   if (inputs.length === 0) return [];
-  const client = await getSupabaseClient();
+  if (inputs.length > MAX_BULK_ROWS) {
+    throw new Error(`Bulk import is limited to ${MAX_BULK_ROWS} products at a time.`);
+  }
   const createdProducts: Product[] = [];
 
   for (let i = 0; i < inputs.length; i += 100) {
     const chunk = inputs.slice(i, i + 100);
     const rows = chunk.map((item) => buildSupabaseProductRow(generateProductId(), item, true));
-    const { data, error } = await client
-      .from('products')
-      .insert(rows)
-      .select('*');
 
-    if (error) {
-      console.warn('[Supabase Admin] Bulk insert products failed:', {
-        url: getSupabaseProjectUrl(),
-        error,
-      });
-      throw formatSupabaseProductWriteError(error, 'bulk import products');
-    }
-
-    const mapped = ((data || rows) as SupabaseProductRow[]).map((r) => mapSupabaseProduct(r));
+    const payload = await fetchAdminBackendJson<{ products?: SupabaseProductRow[] }>(
+      '/api/admin/supabase/products/bulk',
+      {
+        method: 'POST',
+        body: JSON.stringify({ products: rows.map(supabaseRowToApiProductPayload) }),
+      }
+    );
+    const mapped = ((payload.products || rows) as SupabaseProductRow[]).map((r) =>
+      mapSupabaseProduct(r)
+    );
     createdProducts.push(...mapped);
   }
 
@@ -1170,18 +1317,8 @@ export async function syncAllProductsToSupabase(
   currentAdminProducts: Product[],
   onProgress?: (progress: { syncedCount: number; totalCount: number }) => void
 ): Promise<SyncProductsResult> {
-  const client = await getSupabaseClient();
-  const {
-    data: { session },
-    error: sessionError,
-  } = await client.auth.getSession();
-
-  if (sessionError) {
-    throw new Error(sessionError.message || 'Unable to verify Supabase admin session.');
-  }
-  if (!session) {
-    throw new Error('You must be signed in as an admin to sync products to Supabase.');
-  }
+  // Verify admin credentials before reading & syncing
+  await getAdminBearerToken();
 
   const firestoreProducts = await fetchFirestoreProductsForSync();
 
@@ -1233,25 +1370,11 @@ export async function syncAllProductsToSupabase(
 
   for (let i = 0; i < rows.length; i += BATCH_SIZE) {
     const batch = rows.slice(i, i + BATCH_SIZE);
-    const { error } = await client
-      .from('products')
-      .upsert(batch, { onConflict: 'id' });
 
-    if (error) {
-      console.error('[Supabase Admin] Sync all products failed:', {
-        url: getSupabaseProjectUrl(),
-        batchNumber: batchesCompleted + 1,
-        syncedBeforeError: syncedCount,
-        error,
-      });
-      const exactParts = [
-        error.message,
-        error.details ? `Details: ${error.details}` : '',
-        error.hint ? `Hint: ${error.hint}` : '',
-        error.code ? `(code: ${error.code})` : '',
-      ].filter(Boolean);
-      throw new Error(exactParts.join(' — ') || 'Supabase upsert failed.');
-    }
+    await fetchAdminBackendJson<{ ok: boolean }>('/api/admin/supabase/products/bulk', {
+      method: 'POST',
+      body: JSON.stringify({ products: batch.map(supabaseRowToApiProductPayload) }),
+    });
 
     syncedCount += batch.length;
     batchesCompleted += 1;
@@ -1267,41 +1390,76 @@ export async function syncAllProductsToSupabase(
   };
 }
 
-export function downloadBulkTemplate(format: 'csv' | 'xlsx') {
-  const sheet = XLSX.utils.json_to_sheet([
-    {
-      'Product Name': 'Handcrafted Brass Diya Gift Box',
-      SKU: 'GG-BRASS-001',
-      Category: 'festival-gifts',
-      Subcategory: 'diwali-hampers',
-      Description: 'Artisanal solid brass diya pair packed in a velvet-lined keepsake gift box.',
-      'Original Price / MRP': 1499,
-      'Selling Price': 1199,
-      'Available Stock Quantity': 25,
-      Status: 'Active',
-      'Featured Product': 'Yes',
-      'Image URLs': '/assets/images/cat_spiritual_gifts_1794077854266.jpg',
-    },
-    {
-      'Product Name': 'Engraved Rosewood Pen & Journal Set',
-      SKU: 'GG-CORP-002',
-      Category: 'corporate-gifts',
-      Subcategory: 'desk-organizers',
-      Description: 'Monogrammed leather-bound journal paired with a weighted rosewood rollerball pen.',
-      'Original Price / MRP': 1999,
-      'Selling Price': 1599,
-      'Available Stock Quantity': 40,
-      Status: 'Active',
-      'Featured Product': 'No',
-      'Image URLs': '/assets/images/cat_corporate_1794043455535.jpg',
-    },
-  ]);
+function escapeCsvCell(value: string | number): string {
+  const str = String(value ?? '');
+  if (/[",\r\n]/.test(str)) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+}
 
-  const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, sheet, 'Products');
+export function downloadBulkTemplate(format: 'csv' | 'xlsx') {
+  const headers = [
+    'Product Name',
+    'SKU',
+    'Category',
+    'Subcategory',
+    'Description',
+    'Original Price / MRP',
+    'Selling Price',
+    'Available Stock Quantity',
+    'Status',
+    'Featured Product',
+    'Image URLs',
+  ];
+
+  const sampleRows: Array<Array<string | number>> = [
+    [
+      'Handcrafted Brass Diya Gift Box',
+      'GG-BRASS-001',
+      'festival-gifts',
+      'diwali-hampers',
+      'Artisanal solid brass diya pair packed in a velvet-lined keepsake gift box.',
+      1499,
+      1199,
+      25,
+      'Active',
+      'Yes',
+      '/assets/images/cat_spiritual_gifts_1794077854266.jpg',
+    ],
+    [
+      'Engraved Rosewood Pen & Journal Set',
+      'GG-CORP-002',
+      'corporate-gifts',
+      'desk-organizers',
+      'Monogrammed leather-bound journal paired with a weighted rosewood rollerball pen.',
+      1999,
+      1599,
+      40,
+      'Active',
+      'No',
+      '/assets/images/cat_corporate_1794043455535.jpg',
+    ],
+  ];
+
   if (format === 'csv') {
-    XLSX.writeFile(wb, 'gift-gallery-products-template.csv', { bookType: 'csv' });
+    const csvLines = [
+      headers.map(escapeCsvCell).join(','),
+      ...sampleRows.map((row) => row.map(escapeCsvCell).join(',')),
+    ];
+    const blob = new Blob([csvLines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'gift-gallery-products-template.csv';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
   } else {
-    XLSX.writeFile(wb, 'gift-gallery-products-template.xlsx', { bookType: 'xlsx' });
+    const sheetRows = [headers, ...sampleRows];
+    void writeXlsxFile(sheetRows, { sheet: 'Products' }).toFile(
+      'gift-gallery-products-template.xlsx'
+    );
   }
 }

@@ -48,20 +48,10 @@ CREATE TRIGGER trg_booking_appointments_updated_at
 
 ALTER TABLE public.booking_appointments ENABLE ROW LEVEL SECURITY;
 
--- Public & signed-in customers can create a new pending booking appointment
+-- Direct public/authenticated inserts are revoked; bookings go through POST /api/appointments
 DROP POLICY IF EXISTS "Allow public booking creation" ON public.booking_appointments;
-CREATE POLICY "Allow public booking creation"
-  ON public.booking_appointments
-  FOR INSERT
-  TO anon, authenticated
-  WITH CHECK (
-    status = 'pending'
-    AND char_length(trim(customer_name)) >= 2
-    AND char_length(trim(customer_email)) >= 5
-    AND char_length(trim(customer_phone)) >= 7
-  );
 
--- Note: SELECT, UPDATE, and DELETE on booking_appointments are intentionally restricted
+-- Note: SELECT, INSERT, UPDATE, and DELETE on booking_appointments are intentionally restricted
 -- to the server-side secret / service_role key to protect customer personal information.
 
 -- 3. Products Table
@@ -108,7 +98,7 @@ ALTER TABLE public.products ENABLE ROW LEVEL SECURITY;
 
 -- Ensure anon and authenticated roles have table-level privileges governed by RLS policies
 GRANT USAGE ON SCHEMA public TO anon, authenticated;
-GRANT INSERT ON TABLE public.booking_appointments TO anon, authenticated;
+REVOKE INSERT ON TABLE public.booking_appointments FROM anon, authenticated;
 GRANT SELECT ON TABLE public.products TO anon, authenticated;
 
 -- Public storefront can read active products

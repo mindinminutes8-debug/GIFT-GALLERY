@@ -67,41 +67,20 @@ service cloud.firestore {
           (
             data.diff(oldData).affectedKeys().hasOnly(['role', 'updatedAt']) &&
             data.role == 'user'
-          ) ||
-          // Loyalty point deduction ONLY (during checkout redemption transaction)
-          (
-            data.role == oldData.role &&
-            data.diff(oldData).affectedKeys().hasOnly(['loyaltyPoints', 'lifetimePointsEarned', 'updatedAt']) &&
-            data.loyaltyPoints is int &&
-            data.loyaltyPoints >= 0 &&
-            data.loyaltyPoints < oldData.loyaltyPoints &&
-            (!('lifetimePointsEarned' in oldData)
-              ? data.lifetimePointsEarned == 0
-              : data.lifetimePointsEarned == oldData.lifetimePointsEarned)
           )
         );
     }
 
     function isValidLoyaltyTxCreate(data, userId) {
-      return data.keys().hasAll(['userId', 'type', 'points', 'description', 'createdAt']) &&
+      return isAdmin() &&
+        data.keys().hasAll(['userId', 'type', 'points', 'description', 'createdAt']) &&
         data.keys().hasOnly(['userId', 'type', 'points', 'description', 'orderId', 'createdAt']) &&
         data.userId == userId &&
+        data.type in ['earned', 'redeemed', 'bonus'] &&
         data.points is int && data.points > 0 && data.points <= 100000 &&
         data.description is string && data.description.size() > 0 && data.description.size() <= 200 &&
-        data.createdAt is string && data.createdAt.size() <= 64 &&
-        (
-          (isAdmin() &&
-            data.type in ['earned', 'redeemed', 'bonus'] &&
-            (!('orderId' in data) || (data.orderId is string && data.orderId.size() <= 128))
-          ) ||
-          (isOwner(userId) &&
-            data.type == 'redeemed' &&
-            data.points >= 10 &&
-            ('orderId' in data) &&
-            isValidId(data.orderId) &&
-            existsAfter(/databases/$(database)/documents/orders/$(data.orderId))
-          )
-        );
+        (!('orderId' in data) || (data.orderId is string && data.orderId.size() <= 128)) &&
+        data.createdAt is string && data.createdAt.size() <= 64;
     }
 
     function isValidProduct(data) {
@@ -147,11 +126,14 @@ service cloud.firestore {
         data.createdAt is string && data.createdAt.size() <= 64;
     }
 
-    function isValidPaymentProof(data) {
+    function isValidPaymentProof(data, proofId) {
       return isSignedIn() &&
+        request.auth.token.email_verified == true &&
         data.keys().hasAll(['id', 'dataUrl', 'mimeType', 'uploadedBy', 'createdAt']) &&
         data.keys().hasOnly(['id', 'dataUrl', 'mimeType', 'fileName', 'uploadedBy', 'createdAt']) &&
-        data.id is string && data.id.matches('^proof_[0-9]+_[a-z0-9]+$') &&
+        data.id is string &&
+        data.id == proofId &&
+        data.id.matches('^proof_[0-9]+_[a-z0-9]+$') &&
         data.dataUrl is string && data.dataUrl.size() >= 25 && data.dataUrl.size() <= 900000 &&
         data.dataUrl.matches('^data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$') &&
         data.mimeType in ['image/jpeg', 'image/png', 'image/webp'] &&
@@ -232,7 +214,7 @@ service cloud.firestore {
         data.keys().hasOnly([
           'siteName', 'siteTitle', 'metaDescription', 'keywords',
           'ogTitle', 'ogDescription', 'ogImage', 'twitterCard', 'canonicalBaseUrl', 'robots',
-          'updatedAt', 'updatedBy'
+          'updatedAt'
         ]) &&
         data.siteName is string && data.siteName.size() >= 2 && data.siteName.size() <= 80 &&
         data.siteTitle is string && data.siteTitle.size() >= 10 && data.siteTitle.size() <= 140 &&
@@ -246,8 +228,7 @@ service cloud.firestore {
         data.canonicalBaseUrl is string && data.canonicalBaseUrl.size() <= 300 &&
         (data.canonicalBaseUrl == '' || data.canonicalBaseUrl.matches('^https?://.*')) &&
         data.robots in ['index, follow', 'noindex, nofollow'] &&
-        (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 64)) &&
-        (!('updatedBy' in data) || (data.updatedBy is string && data.updatedBy.size() <= 256));
+        (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 64));
     }
 
     function isValidShippingSettings(data) {
@@ -259,7 +240,7 @@ service cloud.firestore {
           'pricingMode', 'freeShippingThreshold', 'flatShippingFee',
           'zone1Fee', 'zone2Fee', 'zone3Fee',
           'zone1Timeline', 'zone2Timeline', 'zone3Timeline',
-          'updatedAt', 'updatedBy'
+          'updatedAt'
         ]) &&
         data.pricingMode in ['zone', 'flat'] &&
         data.freeShippingThreshold == 0 &&
@@ -270,8 +251,7 @@ service cloud.firestore {
         (!('zone1Timeline' in data) || (data.zone1Timeline is string && data.zone1Timeline.size() <= 80)) &&
         (!('zone2Timeline' in data) || (data.zone2Timeline is string && data.zone2Timeline.size() <= 80)) &&
         (!('zone3Timeline' in data) || (data.zone3Timeline is string && data.zone3Timeline.size() <= 80)) &&
-        (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 64)) &&
-        (!('updatedBy' in data) || (data.updatedBy is string && data.updatedBy.size() <= 256));
+        (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 64));
     }
 
     function isValidShippingAddress(shipping) {
@@ -377,8 +357,9 @@ service cloud.firestore {
     }
 
     // Test connection check
-    match /test/{docId} {
-      allow read: if true;
+    match /test/connection {
+      allow get: if true;
+      allow list, write: if false;
     }
 
     // Admins list locked (only fixed verified emails in isAdmin() are authorized)
@@ -404,14 +385,14 @@ service cloud.firestore {
     // Customer Payment Verification Screenshots: Owner/Admin read only
     match /paymentProofs/{proofId} {
       allow read: if isAdmin() || (isSignedIn() && resource.data.uploadedBy == request.auth.uid);
-      allow create: if isValidId(proofId) && isValidPaymentProof(incoming());
+      allow create: if isValidId(proofId) && isValidPaymentProof(incoming(), proofId);
       allow update, delete: if isAdmin();
     }
 
-    // Categories: Public read, Admin-only write
+    // Categories: Public read, writes disabled (managed via Supabase)
     match /categories/{categoryId} {
       allow read: if true;
-      allow write: if isValidId(categoryId) && isAdmin();
+      allow write: if false;
     }
 
     // Users: Owner or Admin read/write
@@ -423,25 +404,26 @@ service cloud.firestore {
 
       match /loyaltyTransactions/{txId} {
         allow read: if isOwner(userId) || isAdmin();
-        allow create: if isValidId(userId) && isValidId(txId) && isValidLoyaltyTxCreate(incoming(), userId);
+        allow create: if isValidId(userId) && isValidId(txId) && isAdmin() && isValidLoyaltyTxCreate(incoming(), userId);
         allow update, delete: if isAdmin();
       }
     }
 
-    // Storefront Settings (settings/payment, settings/seo, settings/shipping): Public read, Admin-only validated write
+    // Storefront Settings (settings/seo, settings/shipping, settings/payment)
     match /settings/{settingId} {
-      allow read: if true;
-      allow create, update: if isValidId(settingId) && isAdmin() &&
-        (settingId != 'payment' || isValidPaymentSettings(incoming())) &&
-        (settingId != 'seo' || isValidSeoSettings(incoming())) &&
-        (settingId != 'shipping' || isValidShippingSettings(incoming()));
-      allow delete: if isValidId(settingId) && isAdmin();
+      allow get: if (settingId in ['seo', 'shipping']) || (settingId == 'payment' && isAdmin());
+      allow list: if isAdmin();
+      allow create, update: if isValidId(settingId) && isAdmin() && (
+        (settingId == 'seo' && isValidSeoSettings(incoming())) ||
+        (settingId == 'shipping' && isValidShippingSettings(incoming()))
+      );
+      allow delete: if isValidId(settingId) && isAdmin() && (settingId in ['seo', 'shipping']);
     }
 
     // Orders: Signed-in owners can create and read ONLY their own; ONLY admins can update status/paymentStatus/loyaltyProcessed
     match /orders/{orderId} {
       allow get, list: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
-      allow create: if isValidId(orderId) && isValidOrderCreate(incoming());
+      allow create: if false;
       allow update: if isValidId(orderId) && isAdmin() && isValidAdminOrderUpdate(incoming(), existing());
       allow delete: if isAdmin();
     }

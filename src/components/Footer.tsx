@@ -216,28 +216,18 @@ export const Footer: React.FC = () => {
             </div>
             <div
               className="h-8 px-3 bg-white rounded-md flex items-center justify-center shadow-xs"
-              title="Visa"
+              title="Cash on Delivery (COD)"
             >
-              <span className="font-serif italic font-black text-sm text-[#1A1F71] tracking-tight">
-                VISA
+              <span className="font-bold text-xs text-burgundy tracking-tight">
+                Cash on Delivery
               </span>
             </div>
             <div
-              className="h-8 px-3 bg-white rounded-md flex items-center justify-center gap-1 shadow-xs"
-              title="Mastercard"
+              className="h-8 px-3 bg-emerald-50 rounded-md flex items-center justify-center shadow-xs border border-emerald-200"
+              title="Free Pan-India Delivery"
             >
-              <div className="w-4 h-4 rounded-full bg-[#EB001B] opacity-90 -mr-2" />
-              <div className="w-4 h-4 rounded-full bg-[#F79E1B] opacity-90" />
-            </div>
-            <div
-              className="h-8 px-2.5 bg-white rounded-md flex items-center justify-center shadow-xs"
-              title="RuPay"
-            >
-              <span className="font-bold text-xs text-[#0066B2] tracking-tighter font-sans">
-                Ru
-              </span>
-              <span className="font-bold text-xs text-[#FF6600] tracking-tighter font-sans">
-                Pay
+              <span className="font-bold text-xs text-emerald-800 tracking-tight">
+                Free Delivery
               </span>
             </div>
           </div>

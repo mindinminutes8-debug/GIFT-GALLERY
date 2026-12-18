@@ -142,6 +142,12 @@ export const CartPage: React.FC = () => {
                   {formatINR(subtotal)}
                 </span>
               </div>
+              <div className="flex justify-between">
+                <span className="font-bold text-text-main/70">Delivery</span>
+                <span className="font-sans font-bold text-emerald-700 tabular-nums">
+                  FREE (₹0)
+                </span>
+              </div>
               <div className="flex justify-between pt-3 border-t border-gold-light text-lg font-serif font-black text-burgundy">
                 <span>Total</span>
                 <span className="font-sans font-black text-xl tabular-nums">
@@ -155,9 +161,9 @@ export const CartPage: React.FC = () => {
               <ArrowRight className="w-5 h-5" />
             </Link>
 
-            <div className="flex items-center justify-center gap-2 text-xs text-stone-500">
-              <ShieldCheck className="w-4 h-4 text-gold" />
-              <span>100% Secure Payments &amp; Delivery Guarantee</span>
+            <div className="flex items-center justify-center gap-2 text-xs text-stone-500 text-center">
+              <ShieldCheck className="w-4 h-4 text-gold shrink-0" />
+              <span>Pay by Cash on Delivery or UPI • Free Delivery</span>
             </div>
           </div>
         </div>

@@ -151,7 +151,7 @@ export function subscribeSeoSettings(
 
 export async function saveSeoSettings(
   input: SeoSettings,
-  updatedByEmail?: string
+  _updatedByEmail?: string
 ): Promise<SeoSettings> {
   if (!isVerifiedAdminUser(auth.currentUser)) {
     throw new Error('Only authorized administrators with a verified email can update SEO settings.');
@@ -175,10 +175,6 @@ export async function saveSeoSettings(
     canonicalBaseUrl: normalized.canonicalBaseUrl,
     robots: normalized.robots,
     updatedAt: new Date().toISOString(),
-    updatedBy: cleanSingleLine(
-      updatedByEmail || auth.currentUser?.email || auth.currentUser?.uid || 'admin',
-      256
-    ),
   };
 
   await setDoc(doc(db, 'settings', 'seo'), payload);

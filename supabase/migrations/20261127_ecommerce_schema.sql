@@ -129,11 +129,16 @@ CREATE POLICY "Super admins can manage admin_users"
   USING (public.is_super_admin())
   WITH CHECK (public.is_super_admin());
 
--- Seed ONLY the verified primary store owner account (idempotent).
+-- Seed the verified store co-owner accounts (idempotent).
 -- Additional staff/admins can be added later by the super_admin once their emails are verified.
 INSERT INTO public.admin_users (email, full_name, role, is_active)
-VALUES ('mindinminutes8@gmail.com', 'Gift Gallery Owner', 'super_admin', true)
-ON CONFLICT (email) DO NOTHING;
+VALUES
+  ('mindinminutes8@gmail.com', 'Gift Gallery Owner', 'super_admin', true),
+  ('narpatrock13@gmail.com', 'Gift Gallery Shop Owner', 'super_admin', true)
+ON CONFLICT (email) DO UPDATE
+SET
+  is_active = true,
+  role = 'super_admin';
 
 -- If this owner already has a confirmed Supabase Auth user, link `auth_user_id` automatically.
 UPDATE public.admin_users a

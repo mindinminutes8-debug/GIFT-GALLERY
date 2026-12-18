@@ -194,8 +194,7 @@
         "twitterCard": { "type": "string", "enum": ["summary_large_image", "summary"] },
         "canonicalBaseUrl": { "type": "string", "maxLength": 300 },
         "robots": { "type": "string", "enum": ["index, follow", "noindex, nofollow"] },
-        "updatedAt": { "type": "string", "format": "date-time" },
-        "updatedBy": { "type": "string", "maxLength": 256 }
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["siteName", "siteTitle", "metaDescription", "twitterCard", "robots"]
     },
@@ -213,8 +212,7 @@
         "zone1Timeline": { "type": "string", "maxLength": 80 },
         "zone2Timeline": { "type": "string", "maxLength": 80 },
         "zone3Timeline": { "type": "string", "maxLength": 80 },
-        "updatedAt": { "type": "string", "format": "date-time" },
-        "updatedBy": { "type": "string", "maxLength": 256 }
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["pricingMode", "freeShippingThreshold", "flatShippingFee", "zone1Fee", "zone2Fee", "zone3Fee"]
     }

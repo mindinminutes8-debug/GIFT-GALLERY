@@ -1,12 +1,11 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   AlertTriangle,
   ArrowLeftRight,
-  Building2,
+  Banknote,
   CheckCircle2,
   Copy,
-  CreditCard,
   Download,
   Info,
   Loader2,
@@ -18,47 +17,89 @@ import {
   Truck,
 } from 'lucide-react';
 import { QRCodeCanvas, QRCodeSVG } from 'qrcode.react';
-import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
+import { STORE_INFO } from '../../data/storeConfig';
 import {
   buildUpiDeepLink,
   copyToClipboardSafely,
-  DEFAULT_PAYMENT_SETTINGS,
-  getPaymentSettings,
-  isBankTransferConfigured,
-  savePaymentSettings,
-  subscribePaymentSettings,
-  validatePaymentSettings,
   validateSecondaryUpiId,
   validateUpiId,
 } from '../../services/paymentService';
-import { PaymentSettings } from '../../types/store';
+import {
+  fetchStorePaymentSettings,
+  StorePaymentSettingsRow,
+  updateAdminPaymentSettings,
+} from '../../services/supabaseApiService';
 import { extractErrorMessage } from '../../utils/formatters';
 
-function areSettingsEqual(a: PaymentSettings, b: PaymentSettings): boolean {
+interface SupabasePaymentFormState {
+  payeeName: string;
+  primaryUpiId: string;
+  secondaryUpiId: string;
+  secondaryPayeeName: string;
+  qrImageUrl: string;
+  instructions: string;
+  enableUpi: boolean;
+  enableCod: boolean;
+  updatedAt?: string;
+}
+
+const DEFAULT_FORM_STATE: SupabasePaymentFormState = {
+  payeeName: STORE_INFO.storeName,
+  primaryUpiId: '',
+  secondaryUpiId: '',
+  secondaryPayeeName: '',
+  qrImageUrl: '',
+  instructions: '',
+  enableUpi: false,
+  enableCod: true,
+};
+
+function mapRowToForm(row: StorePaymentSettingsRow): SupabasePaymentFormState {
+  return {
+    payeeName: String(row.payee_name || STORE_INFO.storeName).trim() || STORE_INFO.storeName,
+    primaryUpiId: String(row.primary_upi_id || '').trim(),
+    secondaryUpiId: String(row.secondary_upi_id || '').trim(),
+    secondaryPayeeName: String(row.secondary_payee_name || '').trim(),
+    qrImageUrl: String(row.qr_image_url || '').trim(),
+    instructions: String(row.instructions || ''),
+    enableUpi: Boolean(row.enable_upi),
+    enableCod: row.enable_cod !== false,
+    updatedAt: row.updated_at,
+  };
+}
+
+function areSettingsEqual(a: SupabasePaymentFormState, b: SupabasePaymentFormState): boolean {
   return (
     a.payeeName === b.payeeName &&
-    a.upiId === b.upiId &&
+    a.primaryUpiId === b.primaryUpiId &&
     a.secondaryUpiId === b.secondaryUpiId &&
     a.secondaryPayeeName === b.secondaryPayeeName &&
-    a.accountHolder === b.accountHolder &&
-    a.accountNumber === b.accountNumber &&
-    a.ifscCode === b.ifscCode &&
-    a.bankName === b.bankName &&
+    a.qrImageUrl === b.qrImageUrl &&
     a.instructions === b.instructions &&
     a.enableUpi === b.enableUpi &&
-    a.enableBankTransfer === b.enableBankTransfer &&
-    a.enableStripe === b.enableStripe
+    a.enableCod === b.enableCod
   );
 }
 
+function isSafeQrUrl(url: string): boolean {
+  const trimmed = url.trim();
+  if (!trimmed) return true;
+  if (trimmed.length > 2048) return false;
+  if (trimmed.startsWith('/')) return !trimmed.startsWith('//');
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
 export const PaymentSettingsPanel: React.FC = () => {
-  const { user } = useAuth();
   const { showToast } = useToast();
 
-  const [form, setForm] = useState<PaymentSettings>(DEFAULT_PAYMENT_SETTINGS);
-  const [savedBaseline, setSavedBaseline] = useState<PaymentSettings>(DEFAULT_PAYMENT_SETTINGS);
-  const [remoteUpdate, setRemoteUpdate] = useState<PaymentSettings | null>(null);
+  const [form, setForm] = useState<SupabasePaymentFormState>(DEFAULT_FORM_STATE);
+  const [savedBaseline, setSavedBaseline] = useState<SupabasePaymentFormState>(DEFAULT_FORM_STATE);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -66,30 +107,31 @@ export const PaymentSettingsPanel: React.FC = () => {
   const testQrCanvasWrapRef = useRef<HTMLDivElement>(null);
 
   const isDirty = useMemo(() => !areSettingsEqual(form, savedBaseline), [form, savedBaseline]);
-  const isDirtyRef = useRef(false);
-  isDirtyRef.current = isDirty;
+
+  const loadSettings = useCallback(async (showSuccessToast = false) => {
+    setLoading(true);
+    setLoadError(null);
+    try {
+      const row = await fetchStorePaymentSettings();
+      const mapped = mapRowToForm(row);
+      setSavedBaseline(mapped);
+      setForm(mapped);
+      setErrors({});
+      if (showSuccessToast) {
+        showToast('Reloaded latest payment settings from Supabase.');
+      }
+    } catch (err) {
+      const msg = extractErrorMessage(err) || 'Failed to load store payment settings.';
+      setLoadError(msg);
+      if (showSuccessToast) showToast(msg, 'error');
+    } finally {
+      setLoading(false);
+    }
+  }, [showToast]);
 
   useEffect(() => {
-    const unsub = subscribePaymentSettings(
-      (data) => {
-        setLoadError(null);
-        setSavedBaseline(data);
-        if (isDirtyRef.current) {
-          setRemoteUpdate(data);
-        } else {
-          setForm(data);
-          setRemoteUpdate(null);
-        }
-        setLoading(false);
-      },
-      (err) => {
-        console.error('Failed to subscribe to payment settings:', err);
-        setLoadError(extractErrorMessage(err) || 'Failed to load payment settings from Firestore.');
-        setLoading(false);
-      }
-    );
-    return () => unsub();
-  }, []);
+    void loadSettings(false);
+  }, [loadSettings]);
 
   const clearFieldError = (field: string) => {
     setErrors((prev) => {
@@ -100,28 +142,42 @@ export const PaymentSettingsPanel: React.FC = () => {
     });
   };
 
-  const handleReloadLatest = async () => {
-    setLoading(true);
-    setLoadError(null);
-    try {
-      const fresh = await getPaymentSettings();
-      setSavedBaseline(fresh);
-      setForm(fresh);
-      setRemoteUpdate(null);
-      setErrors({});
-      showToast('Reloaded latest payment settings.');
-    } catch (err) {
-      const msg = extractErrorMessage(err);
-      setLoadError(msg);
-      showToast(msg, 'error');
-    } finally {
-      setLoading(false);
+  const validateForm = (candidate: SupabasePaymentFormState): Record<string, string> => {
+    const nextErrors: Record<string, string> = {};
+    const payee = candidate.payeeName.trim();
+    if (payee.length < 2 || payee.length > 120) {
+      nextErrors.payeeName = 'Payee / business name must be between 2 and 120 characters.';
     }
+    if (!candidate.enableUpi && !candidate.enableCod) {
+      nextErrors.methods = 'Enable at least one payment method (COD or UPI).';
+    }
+    const primaryUpi = candidate.primaryUpiId.trim();
+    if (candidate.enableUpi || primaryUpi.length > 0) {
+      const err = validateUpiId(primaryUpi);
+      if (err) nextErrors.primaryUpiId = err;
+    }
+    const secondaryUpi = candidate.secondaryUpiId.trim();
+    if (secondaryUpi.length > 0) {
+      const err = validateSecondaryUpiId(secondaryUpi, primaryUpi);
+      if (err) nextErrors.secondaryUpiId = err;
+    }
+    const secPayee = candidate.secondaryPayeeName.trim();
+    if (secPayee.length > 0 && secPayee.length < 2) {
+      nextErrors.secondaryPayeeName = 'Secondary payee name must be at least 2 characters if entered.';
+    } else if (secPayee.length > 120) {
+      nextErrors.secondaryPayeeName = 'Secondary payee name must be 120 characters or fewer.';
+    }
+    if (candidate.qrImageUrl.trim() && !isSafeQrUrl(candidate.qrImageUrl)) {
+      nextErrors.qrImageUrl = 'QR image URL must be a valid https://, http://, or / relative path.';
+    }
+    if (candidate.instructions.trim().length > 1000) {
+      nextErrors.instructions = 'Payment instructions must be 1,000 characters or fewer.';
+    }
+    return nextErrors;
   };
 
   const handleDiscardChanges = () => {
     setForm(savedBaseline);
-    setRemoteUpdate(null);
     setErrors({});
     showToast('Discarded unsaved edits.');
   };
@@ -130,20 +186,30 @@ export const PaymentSettingsPanel: React.FC = () => {
     e.preventDefault();
     if (saving) return;
 
-    const validation = validatePaymentSettings(form);
-    if (!validation.valid) {
-      setErrors(validation.errors);
-      showToast(validation.firstError || 'Please fix the highlighted payment fields.', 'error');
+    const validationErrors = validateForm(form);
+    const errorKeys = Object.keys(validationErrors);
+    if (errorKeys.length > 0) {
+      setErrors(validationErrors);
+      showToast(validationErrors[errorKeys[0]], 'error');
       return;
     }
 
     setSaving(true);
     setErrors({});
     try {
-      const saved = await savePaymentSettings(form, user?.email || undefined);
-      setSavedBaseline(saved);
-      setForm(saved);
-      setRemoteUpdate(null);
+      const updated = await updateAdminPaymentSettings({
+        payeeName: form.payeeName.trim(),
+        primaryUpiId: form.primaryUpiId.trim(),
+        secondaryUpiId: form.secondaryUpiId.trim(),
+        secondaryPayeeName: form.secondaryPayeeName.trim(),
+        qrImageUrl: form.qrImageUrl.trim(),
+        instructions: form.instructions.trim(),
+        enableUpi: form.enableUpi,
+        enableCod: form.enableCod,
+      });
+      const mapped = mapRowToForm(updated);
+      setSavedBaseline(mapped);
+      setForm(mapped);
       showToast('Payment settings saved & live on checkout!');
     } catch (err) {
       const msg = extractErrorMessage(err);
@@ -153,11 +219,11 @@ export const PaymentSettingsPanel: React.FC = () => {
     }
   };
 
-  const upiValidationError = validateUpiId(form.upiId || '');
+  const upiValidationError = validateUpiId(form.primaryUpiId || '');
   const hasValidPrimaryUpi = !upiValidationError;
 
   const secondaryUpiValidationError = form.secondaryUpiId.trim()
-    ? validateSecondaryUpiId(form.secondaryUpiId, form.upiId)
+    ? validateSecondaryUpiId(form.secondaryUpiId, form.primaryUpiId)
     : null;
   const hasValidSecondaryUpi = Boolean(
     form.secondaryUpiId.trim() && !secondaryUpiValidationError
@@ -165,8 +231,8 @@ export const PaymentSettingsPanel: React.FC = () => {
 
   const testQrLink = hasValidPrimaryUpi
     ? buildUpiDeepLink({
-        upiId: form.upiId,
-        payeeName: form.payeeName || DEFAULT_PAYMENT_SETTINGS.payeeName,
+        upiId: form.primaryUpiId,
+        payeeName: form.payeeName || DEFAULT_FORM_STATE.payeeName,
         amount: 1,
         note: 'Order TEST-1',
       })
@@ -175,13 +241,11 @@ export const PaymentSettingsPanel: React.FC = () => {
   const alternateTestQrLink = hasValidSecondaryUpi
     ? buildUpiDeepLink({
         upiId: form.secondaryUpiId,
-        payeeName: form.secondaryPayeeName?.trim() || 'Gift Gallery',
+        payeeName: form.secondaryPayeeName.trim() || 'Gift Gallery',
         amount: 1,
         note: 'Order TEST-1',
       })
     : '';
-
-  const bankReady = isBankTransferConfigured(form);
 
   const handleCopyValue = async (value: string, label: string) => {
     const ok = await copyToClipboardSafely(value);
@@ -194,7 +258,7 @@ export const PaymentSettingsPanel: React.FC = () => {
 
   const handleDownloadTestQr = () => {
     if (upiValidationError) {
-      setErrors((prev) => ({ ...prev, upiId: upiValidationError }));
+      setErrors((prev) => ({ ...prev, primaryUpiId: upiValidationError }));
       showToast(upiValidationError, 'error');
       return;
     }
@@ -209,7 +273,7 @@ export const PaymentSettingsPanel: React.FC = () => {
       const pngUrl = canvas.toDataURL('image/png');
       const link = document.createElement('a');
       link.href = pngUrl;
-      link.download = `gift-gallery-test-upi-qr-1inr.png`;
+      link.download = 'gift-gallery-test-upi-qr-1inr.png';
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);
@@ -223,7 +287,9 @@ export const PaymentSettingsPanel: React.FC = () => {
     return (
       <div className="bg-white rounded-3xl border border-gold-light p-12 text-center shadow-xl shadow-burgundy/5">
         <Loader2 className="w-8 h-8 animate-spin text-burgundy mx-auto" />
-        <p className="text-xs font-bold text-stone-500 mt-3">Loading payment configuration...</p>
+        <p className="text-xs font-bold text-stone-500 mt-3">
+          Loading store payment configuration...
+        </p>
       </div>
     );
   }
@@ -235,42 +301,16 @@ export const PaymentSettingsPanel: React.FC = () => {
           <div className="flex items-start gap-2.5 text-red-800 text-xs sm:text-sm">
             <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-red-600" />
             <div>
-              <p className="font-bold">Could not sync payment settings cleanly</p>
+              <p className="font-bold">Could not load payment settings</p>
               <p className="text-xs text-red-700 mt-0.5">{loadError}</p>
             </div>
           </div>
           <button
             type="button"
-            onClick={handleReloadLatest}
+            onClick={() => void loadSettings(true)}
             className="px-4 py-2 rounded-xl bg-white border border-red-200 text-red-700 text-xs font-bold inline-flex items-center gap-1.5 hover:bg-red-100 shrink-0"
           >
-            <RefreshCw className="w-3.5 h-3.5" /> Retry Sync
-          </button>
-        </div>
-      )}
-
-      {remoteUpdate && (
-        <div className="p-4 rounded-2xl bg-amber-50 border border-amber-300 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex items-start gap-2.5 text-amber-950 text-xs">
-            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-amber-700" />
-            <div>
-              <p className="font-bold">Updated payment settings are available in Firestore</p>
-              <p className="text-amber-800 mt-0.5">
-                Kept your unsaved edits intact. You can load the latest saved settings or overwrite them by saving.
-              </p>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={() => {
-              setForm(remoteUpdate);
-              setRemoteUpdate(null);
-              setErrors({});
-              showToast('Loaded latest saved payment settings.');
-            }}
-            className="px-4 py-2 rounded-xl bg-amber-200/70 hover:bg-amber-200 text-amber-950 text-xs font-bold shrink-0"
-          >
-            Load Latest Saved
+            <RefreshCw className="w-3.5 h-3.5" /> Retry
           </button>
         </div>
       )}
@@ -280,7 +320,7 @@ export const PaymentSettingsPanel: React.FC = () => {
         <div>
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-[10px] font-black uppercase tracking-[0.25em] text-gold">
-              Firestore • settings/payment
+              Supabase • store_payment_settings
             </span>
             {isDirty ? (
               <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px] font-black uppercase">
@@ -293,13 +333,21 @@ export const PaymentSettingsPanel: React.FC = () => {
             )}
           </div>
           <h2 className="text-xl sm:text-2xl font-serif font-black text-burgundy mt-0.5">
-            Payment Settings, Bank &amp; UPI QR Details
+            COD &amp; UPI Payment Settings
           </h2>
           <p className="text-xs sm:text-sm text-stone-600 mt-1">
-            Configure accepted payment methods, Gift Gallery UPI IDs, bank transfer account details, and checkout instructions.
+            Configure Cash on Delivery (COD) and live Gift Gallery UPI QR details used by server-verified checkout.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => void loadSettings(true)}
+            disabled={loading || saving}
+            className="h-11 px-4 rounded-xl border border-gold-light bg-white hover:bg-cream-dark text-burgundy text-xs font-bold inline-flex items-center gap-1.5"
+          >
+            <RefreshCw className="w-3.5 h-3.5" /> Refresh
+          </button>
           {isDirty && (
             <button
               type="button"
@@ -338,7 +386,7 @@ export const PaymentSettingsPanel: React.FC = () => {
               Enabled Payment Methods
             </h3>
             <p className="text-xs text-stone-500">
-              Toggle which payment options appear to customers during checkout (at least one must stay active).
+              Toggle Cash on Delivery and UPI QR payments for checkout (at least one must stay active; all orders carry ₹0 delivery charges).
             </p>
           </div>
           {errors.methods && (
@@ -348,25 +396,19 @@ export const PaymentSettingsPanel: React.FC = () => {
           )}
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
           {[
+            {
+              key: 'enableCod' as const,
+              label: 'Cash on Delivery (COD)',
+              desc: 'Pay in cash or UPI upon delivery • ₹0 delivery charges',
+              icon: Banknote,
+            },
             {
               key: 'enableUpi' as const,
               label: 'UPI & QR Payment',
-              desc: 'Dynamic UPI QR, IDs & UPI app button',
+              desc: 'Dynamic UPI QR, IDs & UPI app button with UTR verification',
               icon: Smartphone,
-            },
-            {
-              key: 'enableBankTransfer' as const,
-              label: 'Bank Transfer',
-              desc: 'NEFT / IMPS / RTGS account details',
-              icon: Building2,
-            },
-            {
-              key: 'enableStripe' as const,
-              label: 'Stripe',
-              desc: 'Cards & NetBanking gateway',
-              icon: CreditCard,
             },
           ].map((item) => {
             const enabled = form[item.key];
@@ -413,9 +455,8 @@ export const PaymentSettingsPanel: React.FC = () => {
         </div>
       </div>
 
-      {/* Payee, UPI & Bank Details Grid */}
+      {/* Payee, UPI & Preview Grid */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6">
-        {/* Left: Payee, UPI ID, Instructions, Bank Details */}
         <div className="xl:col-span-7 space-y-6">
           <div className="bg-white rounded-2xl sm:rounded-3xl border border-gold-light p-5 sm:p-7 shadow-xl shadow-burgundy/5 space-y-5">
             <h3 className="text-base sm:text-lg font-serif font-bold text-burgundy border-b border-gold-light/50 pb-3">
@@ -451,16 +492,19 @@ export const PaymentSettingsPanel: React.FC = () => {
                   <input
                     type="text"
                     maxLength={128}
-                    className={`input-field font-mono ${errors.upiId ? 'border-red-500' : ''}`}
-                    placeholder="e.g. paytm.s3dpkr3@pty"
-                    value={form.upiId}
+                    className={`input-field font-mono ${errors.primaryUpiId ? 'border-red-500' : ''}`}
+                    placeholder="e.g. giftgallery@pty"
+                    value={form.primaryUpiId}
                     onChange={(e) => {
-                      setForm((prev) => ({ ...prev, upiId: e.target.value.replace(/\s+/g, '') }));
-                      clearFieldError('upiId');
+                      setForm((prev) => ({
+                        ...prev,
+                        primaryUpiId: e.target.value.replace(/\s+/g, ''),
+                      }));
+                      clearFieldError('primaryUpiId');
                     }}
                   />
-                  {errors.upiId ? (
-                    <p className="text-[11px] font-bold text-red-600">{errors.upiId}</p>
+                  {errors.primaryUpiId ? (
+                    <p className="text-[11px] font-bold text-red-600">{errors.primaryUpiId}</p>
                   ) : (
                     <p className="text-[11px] text-stone-500">
                       Generates primary checkout QR &amp; &quot;Pay with UPI app&quot; button.
@@ -474,7 +518,7 @@ export const PaymentSettingsPanel: React.FC = () => {
                   <div>
                     <p className="text-xs font-bold text-burgundy">Alternate UPI Option (Optional)</p>
                     <p className="text-[11px] text-stone-500">
-                      When Secondary UPI ID is filled in, checkout shows &quot;Pay via alternate UPI&quot; below Primary UPI with its own QR code and mobile app button.
+                      When Secondary UPI ID is filled in, checkout lets customers switch to &quot;Alternate UPI&quot;.
                     </p>
                   </div>
                   {form.secondaryUpiId.trim() && (
@@ -483,12 +527,12 @@ export const PaymentSettingsPanel: React.FC = () => {
                       onClick={() => {
                         setForm((prev) => ({
                           ...prev,
-                          upiId: prev.secondaryUpiId,
-                          secondaryUpiId: prev.upiId,
+                          primaryUpiId: prev.secondaryUpiId,
+                          secondaryUpiId: prev.primaryUpiId,
                           payeeName: prev.secondaryPayeeName.trim() || prev.payeeName,
                           secondaryPayeeName: prev.payeeName,
                         }));
-                        clearFieldError('upiId');
+                        clearFieldError('primaryUpiId');
                         clearFieldError('secondaryUpiId');
                         clearFieldError('payeeName');
                         clearFieldError('secondaryPayeeName');
@@ -511,7 +555,7 @@ export const PaymentSettingsPanel: React.FC = () => {
                       type="text"
                       maxLength={128}
                       className={`input-field font-mono ${errors.secondaryUpiId ? 'border-red-500' : ''}`}
-                      placeholder="e.g. paytmqr6hd1yx@ptys"
+                      placeholder="e.g. alternate@ptys"
                       value={form.secondaryUpiId}
                       onChange={(e) => {
                         setForm((prev) => ({
@@ -553,6 +597,30 @@ export const PaymentSettingsPanel: React.FC = () => {
                   </div>
                 </div>
               </div>
+
+              <div className="space-y-1.5 pt-2 border-t border-gold-light/50">
+                <label className="text-[10px] font-black uppercase tracking-widest text-stone-500">
+                  Custom Static QR Image URL (Optional)
+                </label>
+                <input
+                  type="url"
+                  maxLength={2048}
+                  className={`input-field ${errors.qrImageUrl ? 'border-red-500' : ''}`}
+                  placeholder="Leave blank to auto-generate dynamic exact-amount UPI QR"
+                  value={form.qrImageUrl}
+                  onChange={(e) => {
+                    setForm((prev) => ({ ...prev, qrImageUrl: e.target.value }));
+                    clearFieldError('qrImageUrl');
+                  }}
+                />
+                {errors.qrImageUrl ? (
+                  <p className="text-[11px] font-bold text-red-600">{errors.qrImageUrl}</p>
+                ) : (
+                  <p className="text-[11px] text-stone-500">
+                    Optional https:// or / image path shown alongside Primary UPI QR on checkout.
+                  </p>
+                )}
+              </div>
             </div>
 
             <div className="space-y-1.5">
@@ -565,7 +633,7 @@ export const PaymentSettingsPanel: React.FC = () => {
                 className={`input-field h-24 py-3 resize-none ${
                   errors.instructions ? 'border-red-500' : ''
                 }`}
-                placeholder="Instructions for UPI payment, bank transfer reference, and submitting UTR..."
+                placeholder="Instructions for COD or UPI payment and submitting UTR..."
                 value={form.instructions}
                 onChange={(e) => {
                   setForm((prev) => ({ ...prev, instructions: e.target.value }));
@@ -581,124 +649,9 @@ export const PaymentSettingsPanel: React.FC = () => {
               )}
             </div>
           </div>
-
-          {/* Bank Details Card */}
-          <div className="bg-white rounded-2xl sm:rounded-3xl border border-gold-light p-5 sm:p-7 shadow-xl shadow-burgundy/5 space-y-5">
-            <div className="flex items-center justify-between border-b border-gold-light/50 pb-3">
-              <div>
-                <h3 className="text-base sm:text-lg font-serif font-bold text-burgundy">
-                  Bank Transfer Details
-                </h3>
-                <p className="text-[11px] text-stone-500">
-                  Shown when Bank Transfer payment method is enabled.
-                </p>
-              </div>
-              <span
-                className={`px-2.5 py-1 rounded-full text-[10px] font-black uppercase border ${
-                  form.enableBankTransfer
-                    ? bankReady
-                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                      : 'bg-amber-50 text-amber-800 border-amber-200'
-                    : 'bg-stone-100 text-stone-500 border-stone-200'
-                }`}
-              >
-                {form.enableBankTransfer ? (bankReady ? 'Ready' : 'Required') : 'Optional'}
-              </span>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div className="space-y-1.5">
-                <label className="text-[10px] font-black uppercase tracking-widest text-stone-500">
-                  Account Holder Name {form.enableBankTransfer ? '*' : ''}
-                </label>
-                <input
-                  type="text"
-                  maxLength={120}
-                  className={`input-field ${errors.accountHolder ? 'border-red-500' : ''}`}
-                  placeholder="e.g. Gift Gallery Enterprises"
-                  value={form.accountHolder}
-                  onChange={(e) => {
-                    setForm((prev) => ({ ...prev, accountHolder: e.target.value }));
-                    clearFieldError('accountHolder');
-                  }}
-                />
-                {errors.accountHolder && (
-                  <p className="text-[11px] font-bold text-red-600">{errors.accountHolder}</p>
-                )}
-              </div>
-
-              <div className="space-y-1.5">
-                <label className="text-[10px] font-black uppercase tracking-widest text-stone-500">
-                  Bank Name {form.enableBankTransfer ? '*' : ''}
-                </label>
-                <input
-                  type="text"
-                  maxLength={120}
-                  className={`input-field ${errors.bankName ? 'border-red-500' : ''}`}
-                  placeholder="e.g. HDFC Bank, Andheri East"
-                  value={form.bankName}
-                  onChange={(e) => {
-                    setForm((prev) => ({ ...prev, bankName: e.target.value }));
-                    clearFieldError('bankName');
-                  }}
-                />
-                {errors.bankName && (
-                  <p className="text-[11px] font-bold text-red-600">{errors.bankName}</p>
-                )}
-              </div>
-
-              <div className="space-y-1.5">
-                <label className="text-[10px] font-black uppercase tracking-widest text-stone-500">
-                  Account Number {form.enableBankTransfer ? '*' : ''}
-                </label>
-                <input
-                  type="text"
-                  maxLength={24}
-                  className={`input-field font-mono ${errors.accountNumber ? 'border-red-500' : ''}`}
-                  placeholder="e.g. 50200012345678"
-                  value={form.accountNumber}
-                  onChange={(e) => {
-                    setForm((prev) => ({
-                      ...prev,
-                      accountNumber: e.target.value.replace(/[^a-zA-Z0-9]/g, '').slice(0, 24),
-                    }));
-                    clearFieldError('accountNumber');
-                  }}
-                />
-                {errors.accountNumber && (
-                  <p className="text-[11px] font-bold text-red-600">{errors.accountNumber}</p>
-                )}
-              </div>
-
-              <div className="space-y-1.5">
-                <label className="text-[10px] font-black uppercase tracking-widest text-stone-500">
-                  IFSC Code {form.enableBankTransfer ? '*' : ''}
-                </label>
-                <input
-                  type="text"
-                  maxLength={11}
-                  className={`input-field font-mono uppercase ${
-                    errors.ifscCode ? 'border-red-500' : ''
-                  }`}
-                  placeholder="e.g. HDFC0001234"
-                  value={form.ifscCode}
-                  onChange={(e) => {
-                    setForm((prev) => ({
-                      ...prev,
-                      ifscCode: e.target.value.replace(/[^a-zA-Z0-9]/g, '').toUpperCase().slice(0, 11),
-                    }));
-                    clearFieldError('ifscCode');
-                  }}
-                />
-                {errors.ifscCode && (
-                  <p className="text-[11px] font-bold text-red-600">{errors.ifscCode}</p>
-                )}
-              </div>
-            </div>
-          </div>
         </div>
 
-        {/* Right: Customer Checkout UPI & Bank Preview */}
+        {/* Right: Customer Checkout Preview */}
         <div className="xl:col-span-5 space-y-6">
           <div className="bg-white rounded-2xl sm:rounded-3xl border border-gold-light p-5 sm:p-7 shadow-xl shadow-burgundy/5 space-y-5">
             <div className="border-b border-gold-light/50 pb-3">
@@ -706,18 +659,23 @@ export const PaymentSettingsPanel: React.FC = () => {
                 Customer Checkout Preview
               </h3>
               <p className="text-[11px] text-stone-500 mt-0.5">
-                Live preview of how your Gift Gallery UPI QR and bank details appear at checkout.
+                Live preview of how COD and UPI QR appear on checkout.
               </p>
             </div>
 
             <div className="p-5 rounded-2xl bg-burgundy text-white space-y-4">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2">
                 <span className="text-[10px] font-black uppercase tracking-widest text-gold">
-                  Live UPI Checkout Card
+                  Live Checkout Status
                 </span>
-                <span className="px-2 py-0.5 rounded-full bg-white/10 text-[10px] font-bold">
-                  {form.enableUpi ? 'UPI Active' : 'UPI Disabled'}
-                </span>
+                <div className="flex items-center gap-1.5">
+                  <span className="px-2 py-0.5 rounded-full bg-white/10 text-[10px] font-bold">
+                    {form.enableCod ? 'COD Active' : 'COD Off'}
+                  </span>
+                  <span className="px-2 py-0.5 rounded-full bg-white/10 text-[10px] font-bold">
+                    {form.enableUpi ? 'UPI Active' : 'UPI Off'}
+                  </span>
+                </div>
               </div>
 
               <div className="bg-white text-burgundy rounded-2xl p-4 space-y-3.5">
@@ -742,11 +700,11 @@ export const PaymentSettingsPanel: React.FC = () => {
                         </p>
                         <div className="flex items-center justify-center sm:justify-start gap-1.5">
                           <p className="font-mono text-xs font-bold text-stone-800 truncate">
-                            {form.upiId}
+                            {form.primaryUpiId}
                           </p>
                           <button
                             type="button"
-                            onClick={() => handleCopyValue(form.upiId, 'Primary UPI ID')}
+                            onClick={() => handleCopyValue(form.primaryUpiId, 'Primary UPI ID')}
                             className="p-1 rounded-md bg-cream-dark hover:bg-gold/25 border border-gold-light text-burgundy shrink-0"
                             aria-label="Copy Primary UPI ID"
                           >
@@ -760,7 +718,6 @@ export const PaymentSettingsPanel: React.FC = () => {
                       </div>
                     </div>
 
-                    {/* Hidden high-res canvas used for Download QR button */}
                     <div ref={testQrCanvasWrapRef} className="hidden" aria-hidden="true">
                       <QRCodeCanvas
                         value={testQrLink}
@@ -792,13 +749,14 @@ export const PaymentSettingsPanel: React.FC = () => {
                     </div>
                   </>
                 ) : (
-                  <div className="p-4 rounded-xl bg-red-50 border border-red-200 text-red-800 space-y-1.5">
+                  <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 space-y-1.5">
                     <div className="flex items-center gap-2 font-bold text-xs">
-                      <AlertCircle className="w-4 h-4 text-red-600 shrink-0" />
-                      <span>Valid Primary UPI ID Required for QR Preview</span>
+                      <AlertCircle className="w-4 h-4 text-amber-700 shrink-0" />
+                      <span>Primary UPI ID Not Configured</span>
                     </div>
-                    <p className="text-[11px] text-red-700">
-                      {upiValidationError || 'Enter a valid UPI ID (e.g. name@bank) to generate and test the UPI QR code.'}
+                    <p className="text-[11px] text-amber-800">
+                      {upiValidationError ||
+                        'Enter a valid UPI ID (e.g. name@bank) to enable and test dynamic UPI QR payments.'}
                     </p>
                   </div>
                 )}
@@ -860,50 +818,18 @@ export const PaymentSettingsPanel: React.FC = () => {
                 )}
 
                 <p className="text-[11px] text-stone-500">
-                  Customers see Primary UPI first and Alternate UPI right below when configured.
+                  Customers see enabled COD and UPI options computed against server-verified order totals.
                 </p>
               </div>
-
-              {form.enableBankTransfer && (
-                <div className="bg-white/10 border border-white/15 rounded-2xl p-4 space-y-2 text-xs">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[10px] font-black uppercase tracking-widest text-gold">
-                      Bank Transfer Preview
-                    </span>
-                    <span
-                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                        bankReady ? 'bg-emerald-500/25 text-emerald-200' : 'bg-amber-400/25 text-amber-200'
-                      }`}
-                    >
-                      {bankReady ? 'Complete' : 'Incomplete'}
-                    </span>
-                  </div>
-                  <div className="grid grid-cols-2 gap-2 text-[11px] text-white/90">
-                    <div>
-                      <span className="text-white/50 block text-[10px]">Bank</span>
-                      <span className="font-bold truncate block">{form.bankName || '—'}</span>
-                    </div>
-                    <div>
-                      <span className="text-white/50 block text-[10px]">Account Holder</span>
-                      <span className="font-bold truncate block">{form.accountHolder || '—'}</span>
-                    </div>
-                    <div>
-                      <span className="text-white/50 block text-[10px]">Account No.</span>
-                      <span className="font-mono font-bold block">{form.accountNumber || '—'}</span>
-                    </div>
-                    <div>
-                      <span className="text-white/50 block text-[10px]">IFSC</span>
-                      <span className="font-mono font-bold uppercase block">{form.ifscCode || '—'}</span>
-                    </div>
-                  </div>
-                </div>
-              )}
 
               <div className="flex items-start gap-2 text-[11px] text-white/80">
                 <Info className="w-3.5 h-3.5 text-gold shrink-0 mt-0.5" />
                 <span>
                   Mobile customers receive a direct &quot;Pay with UPI app&quot; button linked to{' '}
-                  <strong className="font-mono text-gold">{form.upiId || 'UPI ID'}</strong>, followed by UTR verification.
+                  <strong className="font-mono text-gold">
+                    {form.primaryUpiId || 'Primary UPI ID'}
+                  </strong>
+                  , followed by UTR verification.
                 </span>
               </div>
             </div>
@@ -918,7 +844,6 @@ export const PaymentSettingsPanel: React.FC = () => {
                   {new Date(form.updatedAt).toLocaleString('en-IN')}
                 </strong>
               </span>
-              {form.updatedBy && <span className="truncate max-w-[160px]">{form.updatedBy}</span>}
             </div>
           )}
         </div>

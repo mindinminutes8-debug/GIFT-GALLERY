@@ -169,10 +169,10 @@ export const HomePage: React.FC = () => {
       <section className="bg-cream-dark py-7 sm:py-10 border-y border-gold-light/40">
         <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 grid grid-cols-2 md:grid-cols-4 gap-3.5 sm:gap-8">
           {[
-            { icon: ShieldCheck, title: '100% Secure Checkout', desc: 'Safe UPI & Card Payments' },
+            { icon: ShieldCheck, title: '100% Secure Checkout', desc: 'Cash on Delivery & UPI Accepted' },
             {
               icon: Truck,
-              title: 'Express Pan-India Delivery',
+              title: 'Free Pan-India Delivery',
               desc: 'Tracked dispatch from Mumbai',
             },
             { icon: Sparkles, title: 'Easy Replacements', desc: 'Damage replacement guarantee' },

@@ -119,7 +119,6 @@ export async function saveShippingSettings(
     zone2Timeline: sanitized.zone2Timeline,
     zone3Timeline: sanitized.zone3Timeline,
     updatedAt: new Date().toISOString(),
-    updatedBy: currentUser.email || currentUser.uid,
   };
 
   try {
