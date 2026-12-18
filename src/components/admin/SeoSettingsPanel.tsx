@@ -188,7 +188,7 @@ export const SeoSettingsPanel: React.FC = () => {
     form.ogDescription.trim() || form.metaDescription.trim() || DEFAULT_SEO_SETTINGS.metaDescription;
   const previewHost =
     form.canonicalBaseUrl.trim().replace(/^https?:\/\//i, '') ||
-    (typeof window !== 'undefined' ? window.location.host : 'giftgallery.in');
+    'giftgalleryshop.in';
 
   return (
     <form onSubmit={handleSave} className="space-y-6">
@@ -544,7 +544,7 @@ export const SeoSettingsPanel: React.FC = () => {
                   setForm({ ...form, canonicalBaseUrl: e.target.value });
                   clearFieldError('canonicalBaseUrl');
                 }}
-                placeholder="Leave blank to auto-detect current domain"
+                placeholder="https://giftgalleryshop.in"
                 className={`input-field text-sm ${
                   errors.canonicalBaseUrl ? 'border-red-400 focus:border-red-500' : ''
                 }`}
@@ -553,8 +553,8 @@ export const SeoSettingsPanel: React.FC = () => {
                 <p className="text-xs font-bold text-red-600">{errors.canonicalBaseUrl}</p>
               )}
               <p className="text-[11px] text-stone-500">
-                When left blank, canonical &amp; <code>og:url</code> automatically use your active
-                site origin + current page route.
+                When left blank, canonical &amp; <code>og:url</code> automatically use{' '}
+                <code>https://giftgalleryshop.in</code> + current page route.
               </p>
             </div>
           </div>

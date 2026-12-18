@@ -16,7 +16,7 @@ export const DEFAULT_SEO_SETTINGS: SeoSettings = {
     'Curating unforgettable gifts, artisanal hampers, and personalized keepsakes in Andheri East, Mumbai with express delivery across India.',
   ogImage: '/assets/images/luxury_wrapped_gifts_1794082410574.jpg',
   twitterCard: 'summary_large_image',
-  canonicalBaseUrl: '',
+  canonicalBaseUrl: 'https://giftgalleryshop.in',
   robots: 'index, follow',
 };
 
@@ -221,7 +221,7 @@ export function applySeoToDocument(seo: SeoSettings, pathname?: string): void {
     pathname ?? (typeof window !== 'undefined' ? window.location.pathname : '/');
   const origin =
     seo.canonicalBaseUrl ||
-    (typeof window !== 'undefined' ? window.location.origin : '');
+    DEFAULT_SEO_SETTINGS.canonicalBaseUrl;
   const resolvedUrl = origin ? `${origin.replace(/\/+$/, '')}${currentPath}` : '';
   const resolvedImage =
     seo.ogImage && seo.ogImage.startsWith('/') && origin

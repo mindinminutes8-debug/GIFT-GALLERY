@@ -94,6 +94,7 @@ export default function App() {
                       <Route path="/shipping" element={<ShippingPage />} />
                       <Route path="/privacy-policy" element={<LegalPages />} />
                       <Route path="/terms-of-service" element={<LegalPages />} />
+                      <Route path="/terms-and-conditions" element={<LegalPages />} />
                       <Route path="/refund-policy" element={<LegalPages />} />
                       <Route path="*" element={<NotFoundPage />} />
                     </Routes>

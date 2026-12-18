@@ -1,9 +1,20 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { ArrowRight, Gift, Home } from 'lucide-react';
 
 export const NotFoundPage: React.FC = () => {
+  useEffect(() => {
+    document.title = 'Page Not Found (404) | Gift Gallery';
+    let robotsTag = document.head.querySelector<HTMLMetaElement>('meta[name="robots"]');
+    if (!robotsTag) {
+      robotsTag = document.createElement('meta');
+      robotsTag.setAttribute('name', 'robots');
+      document.head.appendChild(robotsTag);
+    }
+    robotsTag.setAttribute('content', 'noindex, nofollow');
+  }, []);
+
   return (
     <div className="max-w-7xl mx-auto px-4 py-24 sm:py-32 text-center space-y-10">
       <motion.div

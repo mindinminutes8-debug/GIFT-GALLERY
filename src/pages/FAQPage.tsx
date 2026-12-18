@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { MessageCircle, Phone } from 'lucide-react';
 import { STORE_INFO } from '../data/storeConfig';
@@ -35,6 +35,34 @@ const FAQS = [
 ];
 
 export const FAQPage: React.FC = () => {
+  useEffect(() => {
+    const scriptId = 'faq-jsonld';
+    const existing = document.head.querySelector<HTMLScriptElement>(`script#${scriptId}`);
+    const script = existing || document.createElement('script');
+    script.id = scriptId;
+    script.type = 'application/ld+json';
+    script.textContent = JSON.stringify({
+      '@context': 'https://schema.org',
+      '@type': 'FAQPage',
+      mainEntity: FAQS.map((item) => ({
+        '@type': 'Question',
+        name: item.q,
+        acceptedAnswer: {
+          '@type': 'Answer',
+          text: item.a,
+        },
+      })),
+    });
+    if (!existing) {
+      document.head.appendChild(script);
+    }
+
+    return () => {
+      const tag = document.head.querySelector<HTMLScriptElement>(`script#${scriptId}`);
+      if (tag) tag.remove();
+    };
+  }, []);
+
   return (
     <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-12 lg:py-16 space-y-8 sm:space-y-12">
       <div className="text-center space-y-3">

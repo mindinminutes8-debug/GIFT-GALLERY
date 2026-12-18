@@ -29,6 +29,7 @@ import { useWishlist } from '../contexts/WishlistContext';
 import { STORE_INFO } from '../data/storeConfig';
 import { stopSpeaking, synthesizeAndPlaySpeech } from '../lib/tts';
 import { fetchProductByIdFromSupabase, subscribeActiveProducts } from '../services/productService';
+import { DEFAULT_SEO_SETTINGS } from '../services/seoService';
 import { useShippingConfig } from '../services/shippingService';
 import { Product } from '../types/store';
 import { formatINR, getDiscountPercent, getProductImages } from '../utils/formatters';
@@ -110,6 +111,66 @@ export const ProductDetailPage: React.FC = () => {
       if (unsubRelated) unsubRelated();
     };
   }, [id, isAdmin, reloadKey]);
+
+  useEffect(() => {
+    const scriptId = 'product-jsonld';
+    const existing = document.head.querySelector<HTMLScriptElement>(`script#${scriptId}`);
+    if (!product) {
+      if (existing) existing.remove();
+      return;
+    }
+
+    const baseUrl = DEFAULT_SEO_SETTINGS.canonicalBaseUrl.replace(/\/+$/, '');
+    const productUrl = `${baseUrl}/product/${encodeURIComponent(product.id)}`;
+    const resolvedImages = getProductImages(product).map((imgUrl) =>
+      imgUrl.startsWith('/') ? `${baseUrl}${imgUrl}` : imgUrl
+    );
+
+    const jsonLd: Record<string, unknown> = {
+      '@context': 'https://schema.org',
+      '@type': 'Product',
+      name: product.name,
+      description: product.description || product.name,
+      url: productUrl,
+      image: resolvedImages,
+      brand: {
+        '@type': 'Brand',
+        name: STORE_INFO.storeName,
+      },
+      offers: {
+        '@type': 'Offer',
+        url: productUrl,
+        priceCurrency: 'INR',
+        price: Number(product.price).toFixed(2),
+        availability:
+          product.stock > 0 ? 'https://schema.org/InStock' : 'https://schema.org/OutOfStock',
+        itemCondition: 'https://schema.org/NewCondition',
+      },
+    };
+
+    if (product.sku) jsonLd.sku = product.sku;
+    if (product.category) jsonLd.category = product.category;
+    if (product.reviewCount > 0 && product.rating > 0) {
+      jsonLd.aggregateRating = {
+        '@type': 'AggregateRating',
+        ratingValue: Number(product.rating).toFixed(1),
+        reviewCount: product.reviewCount,
+      };
+    }
+
+    const script = existing || document.createElement('script');
+    script.id = scriptId;
+    script.type = 'application/ld+json';
+    script.textContent = JSON.stringify(jsonLd);
+    if (!existing) {
+      document.head.appendChild(script);
+    }
+
+    return () => {
+      const tag = document.head.querySelector<HTMLScriptElement>(`script#${scriptId}`);
+      if (tag) tag.remove();
+    };
+  }, [product]);
 
   const handleAddToCart = () => {
     if (!product || product.stock <= 0) return;

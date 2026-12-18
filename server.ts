@@ -100,10 +100,13 @@ const mediaLimiter = createRateLimiter(120, 60_000);
 const appointmentLimiter = createRateLimiter(12, 60_000);
 const adminSupabaseLimiter = createRateLimiter(60, 60_000);
 
+const CANONICAL_APP_URL = 'https://giftgalleryshop.in';
 const DEFAULT_PREVIEW_ORIGIN = 'https://ais-dev-4ecjyfkirwsmhf7udr2w45-38493564546.asia-east1.run.app';
 const DEFAULT_PUBLISHED_ORIGIN = 'https://ais-pre-4ecjyfkirwsmhf7udr2w45-38493564546.asia-east1.run.app';
 
 const TRUSTED_APP_ORIGINS = new Set<string>([
+  CANONICAL_APP_URL,
+  'https://www.giftgalleryshop.in',
   DEFAULT_PREVIEW_ORIGIN,
   DEFAULT_PUBLISHED_ORIGIN,
 ]);
@@ -147,20 +150,19 @@ function requireTrustedOrigin(req: Request, res: Response, next: NextFunction) {
   next();
 }
 
-function resolveTrustedAppUrl(req: Request): string {
-  if (process.env.APP_URL && /^https?:\/\//i.test(process.env.APP_URL)) {
-    return process.env.APP_URL.replace(/\/+$/, '');
+function resolveTrustedAppUrl(_req?: Request): string {
+  const envAppUrl = (process.env.APP_URL || '').trim();
+  if (envAppUrl && /^https?:\/\//i.test(envAppUrl)) {
+    try {
+      const parsed = new URL(envAppUrl);
+      if (!parsed.hostname.endsWith('.run.app')) {
+        return envAppUrl.replace(/\/+$/, '');
+      }
+    } catch {
+      // Fall back to canonical URL
+    }
   }
-  const origin = req.headers.origin;
-  if (origin && isTrustedOrigin(req)) {
-    return origin.replace(/\/+$/, '');
-  }
-  const host = req.headers.host;
-  if (host && /^[a-zA-Z0-9.-]+(:\d+)?$/.test(host)) {
-    const proto = req.protocol === 'https' || req.headers['x-forwarded-proto'] === 'https' ? 'https' : 'http';
-    return `${proto}://${host}`;
-  }
-  return `http://localhost:${PORT}`;
+  return CANONICAL_APP_URL;
 }
 
 // Read Firebase applet config for Firestore REST queries & ID token verification
@@ -2658,11 +2660,26 @@ function injectDynamicSeoHtml(html: string, seo: ServerSeoSettings | null, req: 
     `<meta name="twitter:card" content="${escapeHtmlAttr(twitterCard)}" />`
   );
 
+  const hasOgUrl = /<meta\s+property="og:url"\s+content="[^"]*"\s*\/?>/i.test(out);
+  if (hasOgUrl) {
+    out = out.replace(
+      /<meta\s+property="og:url"\s+content="[^"]*"\s*\/?>/i,
+      `<meta property="og:url" content="${escapeHtmlAttr(canonicalUrl)}" />`
+    );
+  }
+  const hasCanonical = /<link\s+rel="canonical"\s+href="[^"]*"\s*\/?>/i.test(out);
+  if (hasCanonical) {
+    out = out.replace(
+      /<link\s+rel="canonical"\s+href="[^"]*"\s*\/?>/i,
+      `<link rel="canonical" href="${escapeHtmlAttr(canonicalUrl)}" />`
+    );
+  }
+
   const extraTags = [
     `<meta name="robots" content="${escapeHtmlAttr(robots)}" />`,
     seo.siteName ? `<meta property="og:site_name" content="${escapeHtmlAttr(seo.siteName)}" />` : '',
-    `<meta property="og:url" content="${escapeHtmlAttr(canonicalUrl)}" />`,
-    `<link rel="canonical" href="${escapeHtmlAttr(canonicalUrl)}" />`,
+    !hasOgUrl ? `<meta property="og:url" content="${escapeHtmlAttr(canonicalUrl)}" />` : '',
+    !hasCanonical ? `<link rel="canonical" href="${escapeHtmlAttr(canonicalUrl)}" />` : '',
     ogImage ? `<meta name="twitter:image" content="${escapeHtmlAttr(ogImage)}" />` : '',
   ]
     .filter(Boolean)
@@ -2671,6 +2688,298 @@ function injectDynamicSeoHtml(html: string, seo: ServerSeoSettings | null, req: 
   out = out.replace('</head>', `    ${extraTags}\n  </head>`);
   return out;
 }
+
+const KNOWN_EXACT_ROUTES = new Set<string>([
+  '/',
+  '/shop',
+  '/gift-studio',
+  '/cart',
+  '/checkout',
+  '/checkout/success',
+  '/checkout/cancel',
+  '/login',
+  '/profile',
+  '/track-order',
+  '/wishlist',
+  '/admin',
+  '/about',
+  '/contact',
+  '/book-appointment',
+  '/faq',
+  '/shipping',
+  '/privacy-policy',
+  '/terms-of-service',
+  '/terms-and-conditions',
+  '/refund-policy',
+]);
+
+const STOREFRONT_CATEGORY_SLUGS = [
+  'birthday-gifts',
+  'books-stationery',
+  'anniversary-romantic',
+  'wedding-gifts',
+  'festival-gifts',
+  'baby-kids',
+  'bags',
+  'games',
+  'personalized',
+  'corporate-gifts',
+  'hampers',
+  'home-decor',
+  'kitchen-dining',
+];
+
+function normalizeRoutePath(rawPath: string): string {
+  const clean = (rawPath || '/').split('?')[0];
+  if (clean.length > 1) {
+    return clean.replace(/\/+$/, '') || '/';
+  }
+  return clean || '/';
+}
+
+function isKnownAppRoute(rawPath: string): boolean {
+  const normalized = normalizeRoutePath(rawPath);
+  if (KNOWN_EXACT_ROUTES.has(normalized)) return true;
+  if (/^\/category\/[a-z0-9-]+(?:\/[a-z0-9-]+)?$/.test(normalized)) return true;
+  if (/^\/product\/[a-zA-Z0-9_-]{1,128}$/.test(normalized)) return true;
+  return false;
+}
+
+function injectNotFoundSeoHtml(html: string): string {
+  let out = html.replace(
+    /<title>[\s\S]*?<\/title>/i,
+    '<title>Page Not Found (404) | Gift Gallery</title>'
+  );
+  out = out.replace(/<link\s+rel="canonical"\s+href="[^"]*"\s*\/?>/gi, '');
+  out = out.replace(/<meta\s+property="og:url"\s+content="[^"]*"\s*\/?>/gi, '');
+  if (/<meta\s+name="robots"\s+content="[^"]*"\s*\/?>/i.test(out)) {
+    out = out.replace(
+      /<meta\s+name="robots"\s+content="[^"]*"\s*\/?>/i,
+      '<meta name="robots" content="noindex, nofollow" />'
+    );
+  } else {
+    out = out.replace('</head>', '    <meta name="robots" content="noindex, nofollow" />\n  </head>');
+  }
+  return out;
+}
+
+function escapeXml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
+function toSitemapLastmod(rawDate?: string | null): string {
+  if (rawDate) {
+    const parsed = new Date(rawDate);
+    if (!Number.isNaN(parsed.getTime())) {
+      return parsed.toISOString();
+    }
+  }
+  return new Date().toISOString();
+}
+
+app.get('/robots.txt', (_req, res) => {
+  const baseUrl = resolveTrustedAppUrl();
+  const body = [
+    'User-agent: *',
+    'Allow: /',
+    'Disallow: /admin',
+    'Disallow: /api',
+    'Disallow: /checkout',
+    'Disallow: /cart',
+    'Disallow: /profile',
+    '',
+    `Sitemap: ${baseUrl}/sitemap.xml`,
+    '',
+  ].join('\n');
+  res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+  res.setHeader('Cache-Control', 'public, max-age=300');
+  res.send(body);
+});
+
+app.get('/llms.txt', (_req, res) => {
+  const baseUrl = resolveTrustedAppUrl();
+  const lines = [
+    '# Gift Gallery',
+    '',
+    '> Handcrafted personalized gifts, curated luxury gift hampers, stationery, games, luggage, and keepsakes from Andheri East, Mumbai with delivery across India.',
+    '',
+    '## Store Details',
+    `- Website: ${baseUrl}`,
+    '- Address: Shop No 1, Opp: Crescent Exotica, Charlie Gomes Chawl, Marol Village Rd, Bori Colony, Marol, Andheri East, Mumbai, Maharashtra 400059',
+    '- Phone: +91 86525 35050',
+    '- Email: narpatrock13@gmail.com',
+    '- Hours: Monday - Sunday, 10:00 AM - 9:00 PM IST',
+    '',
+    '## Key Pages',
+    `- [Home](${baseUrl}/): Storefront highlights, featured collections, and bestsellers.`,
+    `- [Shop All Gifts](${baseUrl}/shop): Complete catalog with category, occasion, and budget filters.`,
+    `- [Personalized Gifts](${baseUrl}/category/personalized): Custom engraved and photo keepsakes.`,
+    `- [Gift Hampers & Combos](${baseUrl}/category/hampers): Curated gift boxes and celebration hampers.`,
+    `- [AI Gift Concierge](${baseUrl}/gift-studio): Personalized gift ideas and recommendations.`,
+    `- [Book an Appointment](${baseUrl}/book-appointment): Schedule an in-store or video gifting consultation.`,
+    `- [Track Order](${baseUrl}/track-order): Check delivery status using an order number.`,
+    `- [About Us](${baseUrl}/about): Our story and Mumbai boutique details.`,
+    `- [Contact Us](${baseUrl}/contact): Store directions, phone, WhatsApp, and email support.`,
+    `- [FAQs](${baseUrl}/faq): Answers on payments, delivery timelines, and customizations.`,
+    `- [Shipping & Returns](${baseUrl}/shipping): Pan-India delivery timelines and replacement policy.`,
+    `- [Privacy Policy](${baseUrl}/privacy-policy): Customer privacy and data protection details.`,
+    `- [Terms & Conditions](${baseUrl}/terms-and-conditions): Storefront terms of service.`,
+    `- [Refund Policy](${baseUrl}/refund-policy): Replacement and refund guidelines.`,
+    `- [XML Sitemap](${baseUrl}/sitemap.xml): Full index of public pages, categories, and active products.`,
+    '',
+  ].join('\n');
+  res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+  res.setHeader('Cache-Control', 'public, max-age=300');
+  res.send(lines);
+});
+
+app.get('/sitemap.xml', mediaLimiter, async (_req, res) => {
+  const baseUrl = resolveTrustedAppUrl();
+  const fallbackLastmod = new Date().toISOString();
+  const urlEntries = new Map<string, { loc: string; lastmod: string; changefreq: string; priority: string }>();
+
+  const addEntry = (pathPart: string, lastmod: string, changefreq: string, priority: string) => {
+    const cleanPath = pathPart === '/' ? '/' : pathPart.replace(/\/+$/, '');
+    const loc = cleanPath === '/' ? `${baseUrl}/` : `${baseUrl}${cleanPath}`;
+    if (!urlEntries.has(loc)) {
+      urlEntries.set(loc, { loc, lastmod, changefreq, priority });
+    }
+  };
+
+  const publicPages: Array<{ path: string; changefreq: string; priority: string }> = [
+    { path: '/', changefreq: 'daily', priority: '1.0' },
+    { path: '/shop', changefreq: 'daily', priority: '0.9' },
+    { path: '/gift-studio', changefreq: 'weekly', priority: '0.7' },
+    { path: '/book-appointment', changefreq: 'weekly', priority: '0.7' },
+    { path: '/track-order', changefreq: 'weekly', priority: '0.5' },
+    { path: '/about', changefreq: 'monthly', priority: '0.6' },
+    { path: '/contact', changefreq: 'monthly', priority: '0.6' },
+    { path: '/faq', changefreq: 'monthly', priority: '0.6' },
+    { path: '/shipping', changefreq: 'monthly', priority: '0.5' },
+    { path: '/privacy-policy', changefreq: 'yearly', priority: '0.4' },
+    { path: '/terms-and-conditions', changefreq: 'yearly', priority: '0.4' },
+    { path: '/refund-policy', changefreq: 'yearly', priority: '0.4' },
+  ];
+
+  for (const page of publicPages) {
+    addEntry(page.path, fallbackLastmod, page.changefreq, page.priority);
+  }
+
+  const cfg = resolveSupabaseConfig();
+  if (cfg) {
+    try {
+      const readClient = cfg.publicKey
+        ? getSupabaseClient('public').client
+        : getSupabaseClient('admin').client;
+
+      // 1. Active categories from Supabase product_categories
+      let catRes = await readClient
+        .from('product_categories')
+        .select('id, slug, parent_id, updated_at, created_at')
+        .eq('is_active', true)
+        .order('display_order', { ascending: true })
+        .limit(500);
+
+      if (
+        catRes.error &&
+        cfg.hasSecretKey &&
+        (catRes.error.code === '42501' || (catRes.error.message || '').toLowerCase().includes('permission denied'))
+      ) {
+        catRes = await getSupabaseClient('admin')
+          .client.from('product_categories')
+          .select('id, slug, parent_id, updated_at, created_at')
+          .eq('is_active', true)
+          .order('display_order', { ascending: true })
+          .limit(500);
+      }
+
+      if (!catRes.error && Array.isArray(catRes.data)) {
+        const slugById = new Map<string, string>();
+        for (const cat of catRes.data as Array<{ id: string; slug: string }>) {
+          if (cat.id && cat.slug) slugById.set(cat.id, cat.slug);
+        }
+        for (const cat of catRes.data as Array<{
+          id: string;
+          slug: string;
+          parent_id?: string | null;
+          updated_at?: string | null;
+          created_at?: string | null;
+        }>) {
+          const slug = String(cat.slug || '').trim();
+          if (!/^[a-z0-9-]+$/.test(slug)) continue;
+          const parentSlug = cat.parent_id ? slugById.get(cat.parent_id) : undefined;
+          const catPath = parentSlug ? `/category/${parentSlug}/${slug}` : `/category/${slug}`;
+          addEntry(catPath, toSitemapLastmod(cat.updated_at || cat.created_at), 'weekly', '0.8');
+        }
+      }
+
+      // 2. Active products from Supabase products
+      let prodRes = await readClient
+        .from('products')
+        .select('id, updated_at, created_at')
+        .eq('status', 'active')
+        .order('updated_at', { ascending: false })
+        .limit(5000);
+
+      if (
+        prodRes.error &&
+        cfg.hasSecretKey &&
+        (prodRes.error.code === '42501' || (prodRes.error.message || '').toLowerCase().includes('permission denied'))
+      ) {
+        prodRes = await getSupabaseClient('admin')
+          .client.from('products')
+          .select('id, updated_at, created_at')
+          .eq('status', 'active')
+          .order('updated_at', { ascending: false })
+          .limit(5000);
+      }
+
+      if (!prodRes.error && Array.isArray(prodRes.data)) {
+        for (const prod of prodRes.data as Array<{
+          id: string;
+          updated_at?: string | null;
+          created_at?: string | null;
+        }>) {
+          const id = String(prod.id || '').trim();
+          if (!id || !/^[a-zA-Z0-9_-]{1,128}$/.test(id)) continue;
+          addEntry(
+            `/product/${encodeURIComponent(id)}`,
+            toSitemapLastmod(prod.updated_at || prod.created_at),
+            'weekly',
+            '0.8'
+          );
+        }
+      }
+    } catch (err) {
+      console.warn('[GET /sitemap.xml] Failed to fetch Supabase entries:', err);
+    }
+  }
+
+  for (const slug of STOREFRONT_CATEGORY_SLUGS) {
+    addEntry(`/category/${slug}`, fallbackLastmod, 'weekly', '0.8');
+  }
+
+  const xmlUrls = Array.from(urlEntries.values())
+    .map(
+      (entry) =>
+        `  <url>\n    <loc>${escapeXml(entry.loc)}</loc>\n    <lastmod>${escapeXml(entry.lastmod)}</lastmod>\n    <changefreq>${entry.changefreq}</changefreq>\n    <priority>${entry.priority}</priority>\n  </url>`
+    )
+    .join('\n');
+
+  const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${xmlUrls}\n</urlset>\n`;
+  res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+  res.setHeader('Cache-Control', 'public, max-age=300');
+  res.send(xml);
+});
+
+app.all('/api/*', (_req, res) => {
+  res.status(404).json({ error: 'API endpoint not found.' });
+});
 
 async function startServer() {
   if (!useProductionStatic) {
@@ -2707,19 +3016,62 @@ async function startServer() {
           ]
         : [],
     });
+
+    app.use(async (req, res, next) => {
+      if (req.method !== 'GET') return next();
+      const reqPath = req.path;
+      if (
+        reqPath.startsWith('/api/') ||
+        reqPath.startsWith('/@') ||
+        reqPath.startsWith('/src/') ||
+        reqPath.startsWith('/node_modules/') ||
+        reqPath.startsWith('/assets/')
+      ) {
+        return next();
+      }
+      const ext = path.extname(reqPath);
+      if (ext && ext !== '.html') {
+        return next();
+      }
+      if (isKnownAppRoute(reqPath)) {
+        return next();
+      }
+      try {
+        const rawHtml = fs.readFileSync(path.resolve(__dirname, 'index.html'), 'utf8');
+        const transformed = await vite.transformIndexHtml(req.originalUrl, rawHtml);
+        const notFoundHtml = injectNotFoundSeoHtml(transformed);
+        res.status(404);
+        res.setHeader('Content-Type', 'text/html; charset=utf-8');
+        res.setHeader('Cache-Control', 'no-cache');
+        res.send(notFoundHtml);
+      } catch (err) {
+        next(err);
+      }
+    });
+
     app.use(vite.middlewares);
   } else {
     app.use(express.static(distPath, { index: false }));
     app.get('*', async (req, res) => {
+      const knownRoute = isKnownAppRoute(req.path);
+      if (!knownRoute) {
+        const ext = path.extname(req.path);
+        if (ext && ext !== '.html') {
+          res.status(404).type('text/plain').send('Not Found');
+          return;
+        }
+      }
       try {
         const rawHtml = fs.readFileSync(indexHtmlPath, 'utf8');
-        const seo = await getServerSeoSettings();
-        const html = injectDynamicSeoHtml(rawHtml, seo, req);
+        const html = knownRoute
+          ? injectDynamicSeoHtml(rawHtml, await getServerSeoSettings(), req)
+          : injectNotFoundSeoHtml(rawHtml);
+        res.status(knownRoute ? 200 : 404);
         res.setHeader('Content-Type', 'text/html; charset=utf-8');
         res.setHeader('Cache-Control', 'no-cache');
         res.send(html);
       } catch {
-        res.sendFile(indexHtmlPath);
+        res.status(knownRoute ? 200 : 404).sendFile(indexHtmlPath);
       }
     });
   }
