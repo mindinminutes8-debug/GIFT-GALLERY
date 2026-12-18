@@ -12,23 +12,42 @@ var __filename = fileURLToPath(import.meta.url);
 var __dirname = path.dirname(__filename);
 var app = express();
 app.disable("x-powered-by");
-app.set("trust proxy", 1);
 var distPath = path.resolve(__dirname, "dist");
 var indexHtmlPath = path.join(distPath, "index.html");
 var useProductionStatic = process.env.NODE_ENV === "production" || process.env.NODE_ENV !== "development" && fs.existsSync(indexHtmlPath);
+var isBehindLocalNginx = !useProductionStatic && Boolean(process.env.NGINX_PORT) && (!process.env.PORT || process.env.PORT === process.env.NGINX_PORT);
+app.set("trust proxy", isBehindLocalNginx ? 2 : 1);
 var PORT = useProductionStatic ? Number(process.env.PORT) || Number(process.env.DEFAULT_APP_PORT) || 3e3 : process.env.PORT && process.env.PORT !== process.env.NGINX_PORT ? Number(process.env.PORT) : Number(process.env.DEFAULT_APP_PORT) || 3e3;
-app.use(express.json({ limit: "8mb" }));
+var defaultJsonParser = express.json({ limit: "100kb" });
+var LARGE_BODY_PARSERS = {
+  "/api/gemini/analyze-image": express.json({ limit: "8mb" }),
+  "/api/admin/supabase/products": express.json({ limit: "5mb" }),
+  "/api/admin/supabase/products/bulk": express.json({ limit: "5mb" }),
+  "/api/admin/supabase/products/bulk-delete": express.json({ limit: "512kb" })
+};
+app.use((req, res, next) => {
+  const normalizedPath = req.path.length > 1 ? req.path.replace(/\/+$/, "") : req.path;
+  const customParser = req.method === "POST" ? LARGE_BODY_PARSERS[normalizedPath] : void 0;
+  if (customParser) {
+    customParser(req, res, next);
+    return;
+  }
+  defaultJsonParser(req, res, next);
+});
 app.use((_req, res, next) => {
   res.setHeader("X-Content-Type-Options", "nosniff");
   res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
   res.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
   next();
 });
+function handleInternalError(res, context, error) {
+  console.error(`[${context}]`, error);
+  res.status(500).json({ error: "An internal server error occurred. Please try again later." });
+}
 function createRateLimiter(maxRequests, windowMs) {
   const hits = /* @__PURE__ */ new Map();
   return (req, res, next) => {
-    const forwarded = req.headers["x-forwarded-for"];
-    const clientIp = (Array.isArray(forwarded) ? forwarded[0] : forwarded?.split(",")[0])?.trim() || req.ip || "unknown";
+    const clientIp = req.ip || req.socket.remoteAddress || "unknown";
     const now = Date.now();
     const recent = (hits.get(clientIp) || []).filter((ts) => now - ts < windowMs);
     if (recent.length >= maxRequests) {
@@ -49,21 +68,37 @@ var chatLimiter = createRateLimiter(20, 6e4);
 var visionLimiter = createRateLimiter(6, 6e4);
 var ttsLimiter = createRateLimiter(10, 6e4);
 var checkoutLimiter = createRateLimiter(12, 6e4);
+var orderReadLimiter = createRateLimiter(30, 6e4);
+var orderTrackingLimiter = createRateLimiter(20, 6e4);
 var mediaLimiter = createRateLimiter(120, 6e4);
 var appointmentLimiter = createRateLimiter(12, 6e4);
 var adminSupabaseLimiter = createRateLimiter(60, 6e4);
+var CANONICAL_APP_URL = "https://giftgalleryshop.in";
+var DEFAULT_PREVIEW_ORIGIN = "https://ais-dev-4ecjyfkirwsmhf7udr2w45-38493564546.asia-east1.run.app";
+var DEFAULT_PUBLISHED_ORIGIN = "https://ais-pre-4ecjyfkirwsmhf7udr2w45-38493564546.asia-east1.run.app";
+var TRUSTED_APP_ORIGINS = /* @__PURE__ */ new Set([
+  CANONICAL_APP_URL,
+  "https://www.giftgalleryshop.in",
+  DEFAULT_PREVIEW_ORIGIN,
+  DEFAULT_PUBLISHED_ORIGIN
+]);
+for (const envUrl of [process.env.APP_URL, process.env.SHARED_APP_URL]) {
+  if (envUrl && /^https?:\/\//i.test(envUrl.trim())) {
+    try {
+      TRUSTED_APP_ORIGINS.add(new URL(envUrl.trim()).origin);
+    } catch {
+    }
+  }
+}
 function isTrustedOrigin(req) {
   const origin = req.headers.origin;
   if (!origin) return true;
   try {
     const parsedOrigin = new URL(origin);
-    const hostHeader = req.headers.host;
-    if (hostHeader && parsedOrigin.host === hostHeader) return true;
-    if (process.env.APP_URL) {
-      const appHost = new URL(process.env.APP_URL).host;
-      if (parsedOrigin.host === appHost) return true;
+    if (TRUSTED_APP_ORIGINS.has(parsedOrigin.origin)) {
+      return true;
     }
-    if (parsedOrigin.hostname === "localhost" || parsedOrigin.hostname === "127.0.0.1" || parsedOrigin.hostname.endsWith(".run.app")) {
+    if (!useProductionStatic && (parsedOrigin.protocol === "http:" || parsedOrigin.protocol === "https:") && (parsedOrigin.hostname === "localhost" || parsedOrigin.hostname === "127.0.0.1")) {
       return true;
     }
   } catch {
@@ -78,20 +113,18 @@ function requireTrustedOrigin(req, res, next) {
   }
   next();
 }
-function resolveTrustedAppUrl(req) {
-  if (process.env.APP_URL && /^https?:\/\//i.test(process.env.APP_URL)) {
-    return process.env.APP_URL.replace(/\/+$/, "");
+function resolveTrustedAppUrl(_req) {
+  const envAppUrl = (process.env.APP_URL || "").trim();
+  if (envAppUrl && /^https?:\/\//i.test(envAppUrl)) {
+    try {
+      const parsed = new URL(envAppUrl);
+      if (!parsed.hostname.endsWith(".run.app")) {
+        return envAppUrl.replace(/\/+$/, "");
+      }
+    } catch {
+    }
   }
-  const origin = req.headers.origin;
-  if (origin && isTrustedOrigin(req)) {
-    return origin.replace(/\/+$/, "");
-  }
-  const host = req.headers.host;
-  if (host && /^[a-zA-Z0-9.-]+(:\d+)?$/.test(host)) {
-    const proto = req.protocol === "https" || req.headers["x-forwarded-proto"] === "https" ? "https" : "http";
-    return `${proto}://${host}`;
-  }
-  return `http://localhost:${PORT}`;
+  return CANONICAL_APP_URL;
 }
 var firebaseConfig = {};
 try {
@@ -102,7 +135,10 @@ try {
 } catch (err) {
   console.warn("Could not read firebase-applet-config.json:", err);
 }
-var BOOTSTRAP_OWNER_EMAILS = /* @__PURE__ */ new Set(["mindinminutes8@gmail.com"]);
+var ALLOWED_ADMIN_EMAILS = /* @__PURE__ */ new Set([
+  "mindinminutes8@gmail.com",
+  "narpatrock13@gmail.com"
+]);
 async function verifyFirebaseIdToken(idToken) {
   if (!idToken || !firebaseConfig.apiKey) return null;
   try {
@@ -127,27 +163,41 @@ async function verifyFirebaseIdToken(idToken) {
     return null;
   }
 }
-async function isVerifiedActiveAdmin(verified) {
-  if (!verified.emailVerified || !verified.email) return false;
+async function verifySupabaseAccessToken(accessToken) {
+  if (!accessToken) return null;
   try {
     const cfg = resolveSupabaseConfig();
-    if (cfg && cfg.hasSecretKey) {
-      const { client } = getSupabaseClient("admin");
-      const { data, error } = await client.from("admin_users").select("email, is_active").eq("is_active", true).limit(100);
-      if (!error && Array.isArray(data)) {
-        return data.some(
-          (row) => Boolean(row.is_active) && String(row.email || "").trim().toLowerCase() === verified.email
-        );
+    if (!cfg) return null;
+    const verificationKey = cfg.hasSecretKey ? cfg.adminKey : cfg.publicKey;
+    if (!verificationKey) return null;
+    const client = createClient(cfg.url, verificationKey, {
+      auth: {
+        persistSession: false,
+        autoRefreshToken: false
       }
-      if (error && error.code !== "PGRST205" && error.code !== "42P01") {
-        console.error("Supabase admin_users lookup error:", error);
-        return false;
-      }
-    }
-  } catch (err) {
-    console.error("Admin verification error:", err);
+    });
+    const { data, error } = await client.auth.getUser(accessToken);
+    if (error || !data?.user?.id) return null;
+    const email = (data.user.email || "").trim().toLowerCase();
+    const emailVerified = Boolean(data.user.email_confirmed_at || data.user.confirmed_at);
+    return {
+      uid: data.user.id,
+      email,
+      emailVerified
+    };
+  } catch {
+    return null;
   }
-  return BOOTSTRAP_OWNER_EMAILS.has(verified.email);
+}
+async function verifyBearerUserToken(token) {
+  if (!token) return null;
+  const firebaseUser = await verifyFirebaseIdToken(token);
+  if (firebaseUser) return firebaseUser;
+  return verifySupabaseAccessToken(token);
+}
+async function isVerifiedActiveAdmin(verified) {
+  const email = (verified.email || "").trim().toLowerCase();
+  return Boolean(verified.emailVerified && email && ALLOWED_ADMIN_EMAILS.has(email));
 }
 async function requireAuthenticatedUser(req, res, next) {
   const authHeader = req.headers.authorization || "";
@@ -156,7 +206,7 @@ async function requireAuthenticatedUser(req, res, next) {
     res.status(401).json({ error: "Authentication required. Please sign in to continue." });
     return;
   }
-  const verified = await verifyFirebaseIdToken(idToken);
+  const verified = await verifyBearerUserToken(idToken);
   if (!verified) {
     res.status(401).json({ error: "Invalid or expired authentication session. Please sign in again." });
     return;
@@ -171,17 +221,36 @@ async function requireAdminAuth(req, res, next) {
     res.status(401).json({ error: "Admin authentication required." });
     return;
   }
-  const verified = await verifyFirebaseIdToken(idToken);
-  if (!verified || !await isVerifiedActiveAdmin(verified)) {
+  const verified = await verifyBearerUserToken(idToken);
+  const email = (verified?.email || "").trim().toLowerCase();
+  if (!verified || !verified.emailVerified || !ALLOWED_ADMIN_EMAILS.has(email)) {
     res.status(403).json({ error: "Authorized admin access is required." });
     return;
   }
   req.authUser = verified;
   next();
 }
+function cleanEnvValue(raw) {
+  return (raw || "").trim().replace(/^['"]|['"]$/g, "").trim();
+}
+function readJwtRole(token) {
+  const parts = token.split(".");
+  if (parts.length !== 3) return null;
+  try {
+    const payload = JSON.parse(Buffer.from(parts[1], "base64url").toString("utf8"));
+    return typeof payload.role === "string" ? payload.role.toLowerCase() : null;
+  } catch {
+    return null;
+  }
+}
+function isLikelyPublishableOrAnonKey(key) {
+  if (!key) return false;
+  if (key.startsWith("sb_publishable_")) return true;
+  return readJwtRole(key) === "anon";
+}
 function normalizeSupabaseUrl(rawUrl, rawProjectId = "") {
-  const cleanedUrl = rawUrl.trim().replace(/^['"]|['"]$/g, "").trim();
-  const cleanedId = rawProjectId.trim().replace(/^['"]|['"]$/g, "").trim();
+  const cleanedUrl = cleanEnvValue(rawUrl);
+  const cleanedId = cleanEnvValue(rawProjectId);
   if (!cleanedUrl) {
     if (!cleanedId) return null;
     if (!/^[a-z0-9]{8,40}$/i.test(cleanedId)) {
@@ -212,18 +281,26 @@ function normalizeSupabaseUrl(rawUrl, rawProjectId = "") {
   return `${parsed.protocol}//${parsed.hostname.toLowerCase()}`;
 }
 function resolveSupabaseConfig() {
-  const rawUrl = (process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL || "").trim();
-  const rawProjectId = (process.env.SUPABASE_PROJECT_ID || "").trim();
+  const rawUrl = cleanEnvValue(process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL);
+  const rawProjectId = cleanEnvValue(process.env.SUPABASE_PROJECT_ID);
   const bareUrl = normalizeSupabaseUrl(rawUrl, rawProjectId);
   if (!bareUrl) return null;
-  const publicKey = (process.env.VITE_SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_PUBLISHABLE_KEY || process.env.SUPABASE_PUBLISHABLE_KEY || process.env.SUPABASE_ANON_KEY || "").trim();
-  const secretKey = (process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY || "").trim();
-  if (!publicKey && !secretKey) return null;
+  const publicKey = cleanEnvValue(
+    process.env.VITE_SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_PUBLISHABLE_KEY || process.env.SUPABASE_PUBLISHABLE_KEY || process.env.SUPABASE_ANON_KEY
+  );
+  const rawSecretKey = cleanEnvValue(
+    process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SERVICE_KEY
+  );
+  const secretKeyMisconfigured = Boolean(rawSecretKey) && isLikelyPublishableOrAnonKey(rawSecretKey);
+  const validSecretKey = secretKeyMisconfigured ? "" : rawSecretKey;
+  const safePublicKey = publicKey && !publicKey.startsWith("sb_secret_") && readJwtRole(publicKey) !== "service_role" ? publicKey : "";
+  if (!safePublicKey && !validSecretKey) return null;
   return {
     url: bareUrl,
-    publicKey: publicKey || secretKey,
-    adminKey: secretKey || publicKey,
-    hasSecretKey: Boolean(secretKey)
+    publicKey: safePublicKey,
+    adminKey: validSecretKey,
+    hasSecretKey: Boolean(validSecretKey),
+    secretKeyMisconfigured
   };
 }
 function getSupabaseClient(mode) {
@@ -233,8 +310,31 @@ function getSupabaseClient(mode) {
       "Supabase is not configured yet. Add SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, and SUPABASE_SECRET_KEY in AI Studio Settings -> Secrets."
     );
   }
-  const apiKey = mode === "admin" ? cfg.adminKey : cfg.publicKey;
-  const client = createClient(cfg.url, apiKey, {
+  if (mode === "admin") {
+    if (cfg.secretKeyMisconfigured) {
+      throw new Error(
+        "SUPABASE_SECRET_KEY appears to be set to a publishable/anon key instead of a secret (sb_secret_... or service_role) key. Update SUPABASE_SECRET_KEY in Settings -> Secrets."
+      );
+    }
+    if (!cfg.hasSecretKey || !cfg.adminKey) {
+      throw new Error(
+        "SUPABASE_SECRET_KEY is not available to the server. Add your Supabase secret (sb_secret_... or service_role) key in Settings -> Secrets and restart the server."
+      );
+    }
+    const client2 = createClient(cfg.url, cfg.adminKey, {
+      auth: {
+        persistSession: false,
+        autoRefreshToken: false
+      }
+    });
+    return { client: client2, hasSecretKey: true };
+  }
+  if (!cfg.publicKey) {
+    throw new Error(
+      "Supabase public key is missing. Add SUPABASE_PUBLISHABLE_KEY (or VITE_SUPABASE_ANON_KEY) in Settings -> Secrets."
+    );
+  }
+  const client = createClient(cfg.url, cfg.publicKey, {
     auth: {
       persistSession: false,
       autoRefreshToken: false
@@ -242,22 +342,31 @@ function getSupabaseClient(mode) {
   });
   return { client, hasSecretKey: cfg.hasSecretKey };
 }
-function formatSupabaseError(error, isAdminOp) {
-  const code = error?.code || "";
-  const msg = error?.message || "Supabase database request failed.";
-  if (code === "PGRST205" || msg.includes("Could not find the table")) {
-    return "Supabase tables are not initialized yet. Run supabase/schema.sql in your Supabase Dashboard SQL Editor.";
+function getRequiredAdminSupabaseClient(res, actionLabel) {
+  const cfg = resolveSupabaseConfig();
+  if (!cfg) {
+    res.status(503).json({
+      error: `Supabase is not configured. Add SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, and SUPABASE_SECRET_KEY in Settings -> Secrets to ${actionLabel}.`
+    });
+    return null;
   }
-  if (code === "42501" || msg.toLowerCase().includes("row-level security") || msg.toLowerCase().includes("permission denied")) {
-    if (isAdminOp) {
-      return "Supabase blocked this admin operation due to Row Level Security. Add SUPABASE_SECRET_KEY in AI Studio Settings -> Secrets.";
-    }
-    if (msg.toLowerCase().includes("permission denied")) {
-      return 'Supabase denied read access to public.products for the anon role. Run "GRANT USAGE ON SCHEMA public TO anon, authenticated; GRANT SELECT ON TABLE public.products TO anon, authenticated;" in your Supabase SQL Editor.';
-    }
-    return "Supabase security policy rejected this request. Ensure supabase/schema.sql has been applied.";
+  if (cfg.secretKeyMisconfigured) {
+    res.status(503).json({
+      error: "SUPABASE_SECRET_KEY is currently set to a publishable/anon key. Replace it with your Supabase Secret key (sb_secret_... or service_role) in Settings -> Secrets."
+    });
+    return null;
   }
-  return msg;
+  if (!cfg.hasSecretKey || !cfg.adminKey) {
+    res.status(503).json({
+      error: `SUPABASE_SECRET_KEY is required in server Secrets to ${actionLabel}.`
+    });
+    return null;
+  }
+  return getSupabaseClient("admin").client;
+}
+function formatSupabaseError(error, _isAdminOp) {
+  console.error("[Supabase database error]", error);
+  return "A database error occurred. Please try again later.";
 }
 var UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 var EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
@@ -282,9 +391,13 @@ var ALLOWED_TIME_SLOTS = /* @__PURE__ */ new Set([
   "06:00 PM - 07:00 PM",
   "07:00 PM - 08:00 PM"
 ]);
-function isSafeProductImageUrl(url) {
+function isSafeProductImageUrl(url, allowDataImage = false) {
   const trimmed = url.trim();
-  if (!trimmed || trimmed.length > 2048) return false;
+  if (!trimmed) return false;
+  if (allowDataImage && /^data:image\/(jpeg|jpg|png|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(trimmed)) {
+    return trimmed.length <= 45e4;
+  }
+  if (trimmed.length > 2048) return false;
   if (trimmed.startsWith("/")) return !trimmed.startsWith("//");
   try {
     const parsed = new URL(trimmed);
@@ -292,6 +405,11 @@ function isSafeProductImageUrl(url) {
   } catch {
     return false;
   }
+}
+function isSafePaymentProofUrl(url) {
+  const trimmed = url.trim();
+  if (!trimmed) return false;
+  return /^proof:proof_[0-9]+_[a-z0-9]+$/.test(trimmed);
 }
 function mapSupabaseAppointment(row) {
   return {
@@ -334,8 +452,8 @@ function sanitizeProductRowForSupabase(raw) {
   const stock = Math.max(0, Math.min(1e6, Math.floor(Number(raw.stock) || 0)));
   const status = raw.status === "inactive" ? "inactive" : "active";
   const rawImages = Array.isArray(raw.images) ? raw.images : raw.image ? [raw.image] : [];
-  const images = rawImages.map((u) => String(u || "").trim()).filter((u) => isSafeProductImageUrl(u)).slice(0, 10);
-  const primaryImage = typeof raw.image === "string" && isSafeProductImageUrl(raw.image) ? raw.image.trim() : images[0] || "";
+  const images = rawImages.map((u) => String(u || "").trim()).filter((u) => isSafeProductImageUrl(u, true)).slice(0, 10);
+  const primaryImage = typeof raw.image === "string" && isSafeProductImageUrl(raw.image, true) ? raw.image.trim() : images[0] || "";
   const skuNormalized = typeof raw.skuNormalized === "string" && raw.skuNormalized.trim() ? raw.skuNormalized.trim().toUpperCase().slice(0, 64) : sku.toUpperCase().replace(/\s+/g, "");
   const discount = Math.max(0, Math.min(100, Math.round(Number(raw.discount) || 0)));
   const rating = Math.max(0, Math.min(5, Number(raw.rating) || 5));
@@ -420,6 +538,12 @@ var FIXED_CONCIERGE_INSTRUCTION = "You are the Gift Gallery Concierge at Shop No
 app.get("/api/health", (_req, res) => {
   res.json({ ok: true, service: "gift-gallery-api" });
 });
+app.get("/api/admin/me", requireTrustedOrigin, adminSupabaseLimiter, requireAdminAuth, (req, res) => {
+  res.json({
+    authorized: true,
+    email: req.authUser?.email || ""
+  });
+});
 app.post("/api/appointments", requireTrustedOrigin, appointmentLimiter, async (req, res) => {
   try {
     const body = req.body || {};
@@ -461,7 +585,8 @@ app.post("/api/appointments", requireTrustedOrigin, appointmentLimiter, async (r
       res.status(400).json({ error: "Please select a valid preferred time slot." });
       return;
     }
-    const { client } = getSupabaseClient("public");
+    const client = getRequiredAdminSupabaseClient(res, "save booking appointments");
+    if (!client) return;
     const id = crypto.randomUUID();
     const bookingCode = `GG-APT-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
     const nowIso = (/* @__PURE__ */ new Date()).toISOString();
@@ -485,25 +610,18 @@ app.post("/api/appointments", requireTrustedOrigin, appointmentLimiter, async (r
     const { error } = await client.from("booking_appointments").insert(row);
     if (error) {
       console.error("Supabase insert appointment error:", error);
-      res.status(502).json({ error: formatSupabaseError(error, false) });
+      res.status(502).json({ error: formatSupabaseError(error, true) });
       return;
     }
     res.status(201).json({ appointment: mapSupabaseAppointment(row) });
   } catch (error) {
-    console.error("Create appointment error:", error);
-    const message = error instanceof Error ? error.message : "Failed to save booking appointment.";
-    res.status(500).json({ error: message });
+    handleInternalError(res, "POST /api/appointments", error);
   }
 });
 app.get("/api/admin/appointments", requireTrustedOrigin, adminSupabaseLimiter, requireAdminAuth, async (_req, res) => {
   try {
-    const { client, hasSecretKey } = getSupabaseClient("admin");
-    if (!hasSecretKey) {
-      res.status(503).json({
-        error: "Add SUPABASE_SECRET_KEY (your Supabase secret / service_role key) in AI Studio Settings -> Secrets to view customer appointments in the Admin Dashboard."
-      });
-      return;
-    }
+    const client = getRequiredAdminSupabaseClient(res, "view customer appointments");
+    if (!client) return;
     const { data, error } = await client.from("booking_appointments").select("*").order("created_at", { ascending: false }).limit(500);
     if (error) {
       console.warn("Supabase fetch appointments warning:", error.code, error.message);
@@ -515,9 +633,7 @@ app.get("/api/admin/appointments", requireTrustedOrigin, adminSupabaseLimiter, r
     );
     res.json({ appointments });
   } catch (error) {
-    const message = error instanceof Error ? error.message : "Failed to load appointments.";
-    console.warn("Admin fetch appointments warning:", message);
-    res.status(500).json({ error: message });
+    handleInternalError(res, "GET /api/admin/appointments", error);
   }
 });
 app.patch(
@@ -545,13 +661,8 @@ app.patch(
       if (typeof body.notes === "string") {
         updates.notes = body.notes.trim().slice(0, 1500);
       }
-      const { client, hasSecretKey } = getSupabaseClient("admin");
-      if (!hasSecretKey) {
-        res.status(503).json({
-          error: "Add SUPABASE_SECRET_KEY in AI Studio Settings -> Secrets to update customer appointments."
-        });
-        return;
-      }
+      const client = getRequiredAdminSupabaseClient(res, "update customer appointments");
+      if (!client) return;
       const { data, error } = await client.from("booking_appointments").update(updates).eq("id", id).select("*").maybeSingle();
       if (error) {
         console.warn("Supabase update appointment warning:", error.code, error.message);
@@ -564,9 +675,7 @@ app.patch(
       }
       res.json({ appointment: mapSupabaseAppointment(data) });
     } catch (error) {
-      const message = error instanceof Error ? error.message : "Failed to update appointment.";
-      console.warn("Admin update appointment warning:", message);
-      res.status(500).json({ error: message });
+      handleInternalError(res, "PATCH /api/admin/appointments/:id", error);
     }
   }
 );
@@ -582,13 +691,8 @@ app.delete(
         res.status(400).json({ error: "Invalid appointment ID." });
         return;
       }
-      const { client, hasSecretKey } = getSupabaseClient("admin");
-      if (!hasSecretKey) {
-        res.status(503).json({
-          error: "Add SUPABASE_SECRET_KEY in AI Studio Settings -> Secrets to delete customer appointments."
-        });
-        return;
-      }
+      const client = getRequiredAdminSupabaseClient(res, "delete customer appointments");
+      if (!client) return;
       const { error } = await client.from("booking_appointments").delete().eq("id", id);
       if (error) {
         console.warn("Supabase delete appointment warning:", error.code, error.message);
@@ -597,26 +701,30 @@ app.delete(
       }
       res.json({ ok: true });
     } catch (error) {
-      const message = error instanceof Error ? error.message : "Failed to delete appointment.";
-      console.warn("Admin delete appointment warning:", message);
-      res.status(500).json({ error: message });
+      handleInternalError(res, "DELETE /api/admin/appointments/:id", error);
     }
   }
 );
 app.get("/api/supabase/public-config", mediaLimiter, (_req, res) => {
   try {
-    const rawUrl = (process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL || "").trim();
-    const rawProjectId = (process.env.SUPABASE_PROJECT_ID || "").trim();
+    const rawUrl = cleanEnvValue(process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL);
+    const rawProjectId = cleanEnvValue(process.env.SUPABASE_PROJECT_ID);
     const bareUrl = normalizeSupabaseUrl(rawUrl, rawProjectId);
-    const publicKey = (process.env.VITE_SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_PUBLISHABLE_KEY || process.env.SUPABASE_PUBLISHABLE_KEY || process.env.SUPABASE_ANON_KEY || "").trim();
+    const publicKey = cleanEnvValue(
+      process.env.VITE_SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_PUBLISHABLE_KEY || process.env.SUPABASE_PUBLISHABLE_KEY || process.env.SUPABASE_ANON_KEY
+    );
     if (!bareUrl || !publicKey) {
       res.status(503).json({
         error: "Supabase is not configured. Add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY (or SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY) in Settings -> Secrets."
       });
       return;
     }
-    if (publicKey.startsWith("sb_secret_") || publicKey.toLowerCase().includes("service_role")) {
-      res.status(500).json({ error: "Refusing to expose non-public Supabase key to browser." });
+    if (publicKey.startsWith("sb_secret_") || publicKey.toLowerCase().includes("service_role") || readJwtRole(publicKey) === "service_role") {
+      handleInternalError(
+        res,
+        "GET /api/supabase/public-config",
+        new Error("Refusing to expose non-public Supabase key to browser.")
+      );
       return;
     }
     res.json({
@@ -624,8 +732,7 @@ app.get("/api/supabase/public-config", mediaLimiter, (_req, res) => {
       anonKey: publicKey
     });
   } catch (err) {
-    const message = err instanceof Error ? err.message : "Failed to resolve public Supabase configuration.";
-    res.status(500).json({ error: message });
+    handleInternalError(res, "GET /api/supabase/public-config", err);
   }
 });
 app.get("/api/supabase/products", mediaLimiter, async (_req, res) => {
@@ -644,8 +751,7 @@ app.get("/api/supabase/products", mediaLimiter, async (_req, res) => {
     }
     res.json({ products: data || [] });
   } catch (error) {
-    const message = error instanceof Error ? error.message : "Failed to load Supabase products.";
-    res.status(500).json({ error: message });
+    handleInternalError(res, "GET /api/supabase/products", error);
   }
 });
 app.get("/api/supabase/products/:id", mediaLimiter, async (req, res) => {
@@ -669,8 +775,7 @@ app.get("/api/supabase/products/:id", mediaLimiter, async (req, res) => {
     }
     res.json({ product: data || null });
   } catch (error) {
-    const message = error instanceof Error ? error.message : "Failed to load product details.";
-    res.status(500).json({ error: message });
+    handleInternalError(res, "GET /api/supabase/products/:id", error);
   }
 });
 app.get(
@@ -680,7 +785,8 @@ app.get(
   requireAdminAuth,
   async (_req, res) => {
     try {
-      const { client } = getSupabaseClient("admin");
+      const client = getRequiredAdminSupabaseClient(res, "manage catalog products");
+      if (!client) return;
       const { data, error } = await client.from("products").select("*").order("created_at", { ascending: false }).limit(1e3);
       if (error) {
         res.status(502).json({ error: formatSupabaseError(error, true) });
@@ -688,8 +794,7 @@ app.get(
       }
       res.json({ products: data || [] });
     } catch (error) {
-      const message = error instanceof Error ? error.message : "Failed to fetch Supabase products.";
-      res.status(500).json({ error: message });
+      handleInternalError(res, "GET /api/admin/supabase/products", error);
     }
   }
 );
@@ -706,17 +811,118 @@ app.post(
         return;
       }
       const row = sanitizeProductRowForSupabase(rawProduct);
-      const { client } = getSupabaseClient("admin");
-      const { error } = await client.from("products").upsert(row, { onConflict: "id" });
+      const client = getRequiredAdminSupabaseClient(res, "save products");
+      if (!client) return;
+      const { data, error } = await client.from("products").upsert(row, { onConflict: "id" }).select("*").single();
       if (error) {
         console.error("Supabase upsert product error:", error);
         res.status(502).json({ error: formatSupabaseError(error, true) });
         return;
       }
-      res.json({ ok: true, id: row.id });
+      res.json({ ok: true, id: row.id, product: data || row });
     } catch (error) {
       const message = error instanceof Error ? error.message : "Failed to save product to Supabase.";
       res.status(400).json({ error: message });
+    }
+  }
+);
+app.patch(
+  "/api/admin/supabase/products/:id",
+  requireTrustedOrigin,
+  adminSupabaseLimiter,
+  requireAdminAuth,
+  async (req, res) => {
+    try {
+      const id = String(req.params.id || "").trim();
+      if (!id || !/^[a-zA-Z0-9_-]{1,128}$/.test(id)) {
+        res.status(400).json({ error: "Invalid product ID." });
+        return;
+      }
+      const body = req.body || {};
+      const fields = body.fields && typeof body.fields === "object" ? body.fields : body;
+      const updates = {
+        updated_at: (/* @__PURE__ */ new Date()).toISOString()
+      };
+      let changedCount = 0;
+      if (fields.price !== void 0) {
+        const price = Number(fields.price);
+        if (!Number.isFinite(price) || price < 0 || price > 1e7) {
+          res.status(400).json({ error: "Invalid product price." });
+          return;
+        }
+        updates.price = Math.round(price * 100) / 100;
+        changedCount += 1;
+      }
+      if (fields.old_price !== void 0) {
+        if (fields.old_price === null || fields.old_price === "") {
+          updates.old_price = null;
+        } else {
+          const oldPrice = Number(fields.old_price);
+          if (!Number.isFinite(oldPrice) || oldPrice < 0 || oldPrice > 1e7) {
+            res.status(400).json({ error: "Invalid original price / MRP." });
+            return;
+          }
+          updates.old_price = Math.round(oldPrice * 100) / 100;
+        }
+        changedCount += 1;
+      }
+      if (fields.discount !== void 0) {
+        const discount = Number(fields.discount);
+        if (!Number.isFinite(discount) || discount < 0 || discount > 100) {
+          res.status(400).json({ error: "Invalid discount percentage." });
+          return;
+        }
+        updates.discount = Math.round(discount);
+        changedCount += 1;
+      }
+      if (fields.stock !== void 0) {
+        const stock = Number(fields.stock);
+        if (!Number.isFinite(stock) || stock < 0 || stock > 1e6) {
+          res.status(400).json({ error: "Invalid stock quantity." });
+          return;
+        }
+        updates.stock = Math.floor(stock);
+        changedCount += 1;
+      }
+      if (fields.status !== void 0) {
+        if (fields.status !== "active" && fields.status !== "inactive") {
+          res.status(400).json({ error: "Status must be active or inactive." });
+          return;
+        }
+        updates.status = fields.status;
+        changedCount += 1;
+      }
+      if (fields.is_featured !== void 0) {
+        updates.is_featured = Boolean(fields.is_featured);
+        changedCount += 1;
+      }
+      if (fields.is_bestseller !== void 0) {
+        updates.is_bestseller = Boolean(fields.is_bestseller);
+        changedCount += 1;
+      }
+      if (fields.is_personalized !== void 0) {
+        updates.is_personalized = Boolean(fields.is_personalized);
+        changedCount += 1;
+      }
+      if (changedCount === 0) {
+        res.status(400).json({ error: "No valid product fields provided for update." });
+        return;
+      }
+      const client = getRequiredAdminSupabaseClient(res, "update products");
+      if (!client) return;
+      const { data, error } = await client.from("products").update(updates).eq("id", id).select("*").maybeSingle();
+      if (error) {
+        console.error("Supabase patch product error:", error);
+        res.status(502).json({ error: formatSupabaseError(error, true) });
+        return;
+      }
+      if (!data) {
+        res.status(404).json({ error: "Product not found in Supabase." });
+        return;
+      }
+      res.json({ ok: true, product: data });
+    } catch (error) {
+      handleInternalError(res, "PATCH /api/admin/supabase/products/:id", error);
     }
   }
 );
@@ -733,17 +939,49 @@ app.post(
         return;
       }
       const rows = rawProducts.map((p) => sanitizeProductRowForSupabase(p));
-      const { client } = getSupabaseClient("admin");
-      const { error } = await client.from("products").upsert(rows, { onConflict: "id" });
+      const client = getRequiredAdminSupabaseClient(res, "sync products");
+      if (!client) return;
+      const { data, error } = await client.from("products").upsert(rows, { onConflict: "id" }).select("*");
       if (error) {
         console.error("Supabase bulk sync products error:", error);
         res.status(502).json({ error: formatSupabaseError(error, true) });
         return;
       }
-      res.json({ ok: true, synced: rows.length });
+      res.json({ ok: true, synced: rows.length, products: data || rows });
     } catch (error) {
       const message = error instanceof Error ? error.message : "Failed to sync products to Supabase.";
       res.status(400).json({ error: message });
+    }
+  }
+);
+app.post(
+  "/api/admin/supabase/products/bulk-delete",
+  requireTrustedOrigin,
+  adminSupabaseLimiter,
+  requireAdminAuth,
+  async (req, res) => {
+    try {
+      const rawIds = req.body?.ids;
+      if (!Array.isArray(rawIds) || rawIds.length === 0 || rawIds.length > 1e3) {
+        res.status(400).json({ error: "Provide between 1 and 1000 product IDs to delete." });
+        return;
+      }
+      const ids = rawIds.map((val) => String(val || "").trim()).filter((id) => /^[a-zA-Z0-9_-]{1,128}$/.test(id));
+      if (ids.length === 0) {
+        res.status(400).json({ error: "No valid product IDs provided." });
+        return;
+      }
+      const client = getRequiredAdminSupabaseClient(res, "delete products");
+      if (!client) return;
+      const { error } = await client.from("products").delete().in("id", ids);
+      if (error) {
+        console.error("Supabase bulk delete products error:", error);
+        res.status(502).json({ error: formatSupabaseError(error, true) });
+        return;
+      }
+      res.json({ ok: true, deleted: ids.length });
+    } catch (error) {
+      handleInternalError(res, "POST /api/admin/supabase/products/bulk-delete", error);
     }
   }
 );
@@ -759,7 +997,8 @@ app.delete(
         res.status(400).json({ error: "Invalid product ID." });
         return;
       }
-      const { client } = getSupabaseClient("admin");
+      const client = getRequiredAdminSupabaseClient(res, "delete products");
+      if (!client) return;
       const { error } = await client.from("products").delete().eq("id", id);
       if (error) {
         console.error("Supabase delete product error:", error);
@@ -768,8 +1007,52 @@ app.delete(
       }
       res.json({ ok: true });
     } catch (error) {
-      const message = error instanceof Error ? error.message : "Failed to delete product from Supabase.";
-      res.status(500).json({ error: message });
+      handleInternalError(res, "DELETE /api/admin/supabase/products/:id", error);
+    }
+  }
+);
+app.post(
+  "/api/admin/categories/sync",
+  requireTrustedOrigin,
+  adminSupabaseLimiter,
+  requireAdminAuth,
+  async (req, res) => {
+    try {
+      const rawCategories = req.body?.categories;
+      if (!Array.isArray(rawCategories) || rawCategories.length === 0 || rawCategories.length > 100) {
+        res.status(400).json({ error: "Provide between 1 and 100 categories to sync." });
+        return;
+      }
+      const now = (/* @__PURE__ */ new Date()).toISOString();
+      const rows = rawCategories.map((cat, idx) => {
+        const name = String(cat.name || "").trim().slice(0, 120);
+        const slug = String(cat.slug || "").trim().toLowerCase().slice(0, 80);
+        if (!name || !slug || !/^[a-z0-9-]+$/.test(slug)) {
+          throw new Error(`Invalid category entry at position ${idx + 1}.`);
+        }
+        const imageUrl = String(cat.image_url || cat.image || "").trim();
+        return {
+          name,
+          slug,
+          description: String(cat.description || "").trim().slice(0, 1e3),
+          image_url: imageUrl && isSafeProductImageUrl(imageUrl) ? imageUrl : "",
+          display_order: Number.isFinite(Number(cat.display_order)) ? Math.max(0, Math.floor(Number(cat.display_order))) : idx,
+          is_active: cat.is_active !== false,
+          updated_at: now
+        };
+      });
+      const client = getRequiredAdminSupabaseClient(res, "sync categories");
+      if (!client) return;
+      const { data, error } = await client.from("product_categories").upsert(rows, { onConflict: "slug" }).select("*");
+      if (error) {
+        console.error("Supabase sync categories error:", error);
+        res.status(502).json({ error: formatSupabaseError(error, true) });
+        return;
+      }
+      res.json({ ok: true, synced: rows.length, categories: data || rows });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Failed to sync categories to Supabase.";
+      res.status(400).json({ error: message });
     }
   }
 );
@@ -868,9 +1151,7 @@ app.post("/api/gemini/chat", requireTrustedOrigin, chatLimiter, async (req, res)
       fallbackFrom
     });
   } catch (error) {
-    console.error("Gemini chat error:", error);
-    const message = error instanceof Error ? error.message : "Failed to generate concierge response.";
-    res.status(500).json({ error: message });
+    handleInternalError(res, "POST /api/gemini/chat", error);
   }
 });
 app.post("/api/gemini/analyze-image", requireTrustedOrigin, visionLimiter, async (req, res) => {
@@ -975,9 +1256,7 @@ app.post("/api/gemini/analyze-image", requireTrustedOrigin, visionLimiter, async
       fallbackFrom
     });
   } catch (error) {
-    console.error("Gemini image analysis error:", error);
-    const message = error instanceof Error ? error.message : "Failed to analyze uploaded image.";
-    res.status(500).json({ error: message });
+    handleInternalError(res, "POST /api/gemini/analyze-image", error);
   }
 });
 app.post("/api/gemini/tts", requireTrustedOrigin, ttsLimiter, async (req, res) => {
@@ -1049,9 +1328,7 @@ app.post("/api/gemini/tts", requireTrustedOrigin, ttsLimiter, async (req, res) =
       voiceName: selectedVoice
     });
   } catch (error) {
-    console.error("Gemini TTS error:", error);
-    const message = error instanceof Error ? error.message : "Failed to synthesize speech.";
-    res.status(500).json({ error: message });
+    handleInternalError(res, "POST /api/gemini/tts", error);
   }
 });
 var ORDER_STATUSES = /* @__PURE__ */ new Set([
@@ -1082,8 +1359,7 @@ app.get("/api/categories", mediaLimiter, async (_req, res) => {
     }
     res.json({ categories: data || [] });
   } catch (error) {
-    const message = error instanceof Error ? error.message : "Failed to load categories.";
-    res.status(500).json({ error: message });
+    handleInternalError(res, "GET /api/categories", error);
   }
 });
 app.get("/api/payment-settings", mediaLimiter, async (_req, res) => {
@@ -1110,8 +1386,7 @@ app.get("/api/payment-settings", mediaLimiter, async (_req, res) => {
       }
     });
   } catch (error) {
-    const message = error instanceof Error ? error.message : "Failed to load payment settings.";
-    res.status(500).json({ error: message });
+    handleInternalError(res, "GET /api/payment-settings", error);
   }
 });
 app.put(
@@ -1121,13 +1396,8 @@ app.put(
   requireAdminAuth,
   async (req, res) => {
     try {
-      const { client, hasSecretKey } = getSupabaseClient("admin");
-      if (!hasSecretKey) {
-        res.status(503).json({
-          error: "SUPABASE_SECRET_KEY is required in server secrets to update payment settings."
-        });
-        return;
-      }
+      const client = getRequiredAdminSupabaseClient(res, "update payment settings");
+      if (!client) return;
       const body = req.body || {};
       const payeeName = String(body.payeeName || "Gift Gallery").trim().slice(0, 120);
       const primaryUpiId = String(body.primaryUpiId || "").trim().slice(0, 128);
@@ -1191,8 +1461,7 @@ app.put(
       });
       res.json({ settings: data });
     } catch (error) {
-      const message = error instanceof Error ? error.message : "Failed to update payment settings.";
-      res.status(500).json({ error: message });
+      handleInternalError(res, "PUT /api/admin/payment-settings", error);
     }
   }
 );
@@ -1203,17 +1472,22 @@ app.post(
   requireAuthenticatedUser,
   async (req, res) => {
     try {
-      const { client, hasSecretKey } = getSupabaseClient("admin");
-      if (!hasSecretKey) {
-        res.status(503).json({
-          error: "Checkout requires SUPABASE_SECRET_KEY in server secrets."
+      const client = getRequiredAdminSupabaseClient(res, "process customer checkout");
+      if (!client) return;
+      const authUser = req.authUser;
+      if (!authUser.uid) {
+        res.status(401).json({ error: "Authentication required. Please sign in to continue." });
+        return;
+      }
+      const verifiedEmail = authUser.emailVerified ? authUser.email.trim().toLowerCase() : "";
+      if (!verifiedEmail || !EMAIL_REGEX.test(verifiedEmail) || verifiedEmail.length > 180) {
+        res.status(403).json({
+          error: "Please verify your account email address before placing an order."
         });
         return;
       }
-      const authUser = req.authUser;
       const body = req.body || {};
       const customerName = String(body.customerName || "").trim();
-      const customerEmail = (authUser.email || String(body.customerEmail || "").trim()).toLowerCase();
       const customerPhone = String(body.customerPhone || "").trim();
       const shippingAddress = String(body.shippingAddress || "").trim();
       const shippingCity = String(body.shippingCity || "").trim();
@@ -1222,13 +1496,17 @@ app.post(
       const paymentMethod = String(body.paymentMethod || "").trim().toUpperCase();
       const orderNotes = String(body.orderNotes || "").trim().slice(0, 1e3);
       const rawPoints = Number(body.pointsToRedeem ?? 0);
-      const pointsToRedeem = Number.isInteger(rawPoints) && rawPoints >= 0 && rawPoints <= 1e6 ? rawPoints : 0;
-      if (customerName.length < 2 || customerName.length > 120) {
-        res.status(400).json({ error: "Please enter a valid recipient full name (2\u2013120 characters)." });
+      if (!Number.isFinite(rawPoints) || !Number.isInteger(rawPoints) || rawPoints < 0 || rawPoints > 1e6) {
+        res.status(400).json({ error: "Invalid loyalty points value." });
         return;
       }
-      if (!EMAIL_REGEX.test(customerEmail) || customerEmail.length > 180) {
-        res.status(400).json({ error: "A valid customer email address is required." });
+      if (rawPoints > 0 && rawPoints < 10) {
+        res.status(400).json({ error: "Minimum 10 loyalty points are required to redeem." });
+        return;
+      }
+      const pointsToRedeem = rawPoints;
+      if (customerName.length < 2 || customerName.length > 120) {
+        res.status(400).json({ error: "Please enter a valid recipient full name (2\u2013120 characters)." });
         return;
       }
       if (!PHONE_REGEX.test(customerPhone)) {
@@ -1306,18 +1584,68 @@ app.post(
         utrNumber = rawUtr;
         const rawProof = String(body.paymentProofUrl || "").trim();
         if (rawProof) {
-          if (!isSafeProductImageUrl(rawProof)) {
-            res.status(400).json({ error: "Payment proof URL must be a valid http(s) or relative URL." });
+          if (!isSafePaymentProofUrl(rawProof)) {
+            res.status(400).json({ error: "Payment proof reference must be a valid proof:proof_... reference." });
             return;
           }
           paymentProofUrl = rawProof;
         }
       }
+      const isSupabaseUuid = UUID_REGEX.test(authUser.uid);
+      let matchedCustomer = null;
+      const { data: customerByExternalUid, error: customerLookupError } = await client.from("customers").select("id, email, external_uid, auth_user_id").eq("external_uid", authUser.uid).maybeSingle();
+      if (customerLookupError) {
+        res.status(502).json({ error: formatSupabaseError(customerLookupError, true) });
+        return;
+      }
+      if (customerByExternalUid) {
+        matchedCustomer = customerByExternalUid;
+      } else if (isSupabaseUuid) {
+        const { data: customerByAuthId, error: authLookupError } = await client.from("customers").select("id, email, external_uid, auth_user_id").eq("auth_user_id", authUser.uid).maybeSingle();
+        if (authLookupError) {
+          res.status(502).json({ error: formatSupabaseError(authLookupError, true) });
+          return;
+        }
+        if (customerByAuthId) {
+          matchedCustomer = customerByAuthId;
+        }
+      }
+      if (matchedCustomer) {
+        const storedEmail = String(matchedCustomer.email || "").trim();
+        if (storedEmail !== verifiedEmail || !matchedCustomer.external_uid) {
+          const { error: syncCustomerError } = await client.from("customers").update({
+            email: verifiedEmail,
+            ...matchedCustomer.external_uid ? {} : { external_uid: authUser.uid }
+          }).eq("id", matchedCustomer.id);
+          if (syncCustomerError) {
+            if (syncCustomerError.code === "23505") {
+              res.status(409).json({
+                error: "This verified email is already linked to another customer account."
+              });
+              return;
+            }
+            res.status(502).json({ error: formatSupabaseError(syncCustomerError, true) });
+            return;
+          }
+        }
+      } else {
+        const { data: conflictingEmailCustomer, error: emailConflictError } = await client.from("customers").select("id").eq("email", verifiedEmail).maybeSingle();
+        if (emailConflictError) {
+          res.status(502).json({ error: formatSupabaseError(emailConflictError, true) });
+          return;
+        }
+        if (conflictingEmailCustomer) {
+          res.status(409).json({
+            error: "A customer profile with this email belongs to a different sign-in account."
+          });
+          return;
+        }
+      }
       const { data, error } = await client.rpc("create_ecommerce_order", {
         p_external_user_id: authUser.uid,
-        p_auth_user_id: null,
+        p_auth_user_id: matchedCustomer?.auth_user_id ?? null,
         p_customer_name: customerName,
-        p_customer_email: customerEmail,
+        p_customer_email: verifiedEmail,
         p_customer_phone: customerPhone,
         p_shipping_address: shippingAddress,
         p_shipping_city: shippingCity,
@@ -1333,14 +1661,15 @@ app.post(
       });
       if (error) {
         console.error("Supabase create_ecommerce_order RPC error:", error);
-        if (error.code === "23505" || error.message.includes("idx_payments_unique_active_utr")) {
+        if (error.code === "23505" || (error.message || "").includes("idx_payments_unique_active_utr")) {
           res.status(409).json({
             error: "This UPI UTR reference number has already been submitted for another order."
           });
           return;
         }
         if (error.code === "P0001") {
-          res.status(400).json({ error: error.message });
+          const messageText = typeof error.message === "string" ? error.message.trim() : "";
+          res.status(400).json({ error: messageText || "Unable to process order." });
           return;
         }
         res.status(502).json({ error: formatSupabaseError(error, true) });
@@ -1348,54 +1677,115 @@ app.post(
       }
       res.status(201).json({ order: data });
     } catch (error) {
-      console.error("Create order error:", error);
-      const message = error instanceof Error ? error.message : "Failed to create order.";
-      res.status(500).json({ error: message });
+      handleInternalError(res, "POST /api/orders", error);
+    }
+  }
+);
+app.get(
+  "/api/customers/me",
+  requireTrustedOrigin,
+  orderReadLimiter,
+  requireAuthenticatedUser,
+  async (req, res) => {
+    try {
+      const client = getRequiredAdminSupabaseClient(res, "load customer profile");
+      if (!client) return;
+      const authUser = req.authUser;
+      const verifiedEmail = authUser.emailVerified ? authUser.email.trim().toLowerCase() : "";
+      if (!verifiedEmail || !EMAIL_REGEX.test(verifiedEmail) || verifiedEmail.length > 180) {
+        res.status(403).json({
+          error: "Please verify your account email address to view your profile."
+        });
+        return;
+      }
+      const customerCols = "id, full_name, email, phone, address_line, city, state, pincode, loyalty_points, lifetime_points_earned";
+      let customer = null;
+      if (authUser.uid) {
+        const { data, error } = await client.from("customers").select(customerCols).eq("external_uid", authUser.uid).maybeSingle();
+        if (error) {
+          res.status(502).json({ error: formatSupabaseError(error, true) });
+          return;
+        }
+        if (data) customer = data;
+      }
+      if (!customer && authUser.uid && UUID_REGEX.test(authUser.uid)) {
+        const { data, error } = await client.from("customers").select(customerCols).eq("auth_user_id", authUser.uid).maybeSingle();
+        if (error) {
+          res.status(502).json({ error: formatSupabaseError(error, true) });
+          return;
+        }
+        if (data) customer = data;
+      }
+      if (!customer && verifiedEmail) {
+        const { data, error } = await client.from("customers").select(customerCols).eq("email", verifiedEmail).is("external_uid", null).is("auth_user_id", null).maybeSingle();
+        if (error) {
+          res.status(502).json({ error: formatSupabaseError(error, true) });
+          return;
+        }
+        if (data) customer = data;
+      }
+      res.json({
+        customer: {
+          loyaltyPoints: Math.max(0, Math.floor(Number(customer?.loyalty_points ?? 0))),
+          lifetimePointsEarned: Math.max(0, Math.floor(Number(customer?.lifetime_points_earned ?? 0))),
+          fullName: String(customer?.full_name || ""),
+          phone: String(customer?.phone || ""),
+          addressLine: String(customer?.address_line || ""),
+          city: String(customer?.city || ""),
+          state: String(customer?.state || ""),
+          pincode: String(customer?.pincode || "")
+        }
+      });
+    } catch (error) {
+      handleInternalError(res, "GET /api/customers/me", error);
     }
   }
 );
 app.get(
   "/api/orders/my",
   requireTrustedOrigin,
+  orderReadLimiter,
   requireAuthenticatedUser,
   async (req, res) => {
     try {
-      const { client, hasSecretKey } = getSupabaseClient("admin");
-      if (!hasSecretKey) {
-        res.status(503).json({ error: "SUPABASE_SECRET_KEY is required to load customer orders." });
-        return;
-      }
+      const client = getRequiredAdminSupabaseClient(res, "load customer orders");
+      if (!client) return;
       const authUser = req.authUser;
-      const { data, error } = await client.from("orders").select("*, order_items(*), payments(*), order_status_history(*)").eq("external_user_id", authUser.uid).order("created_at", { ascending: false }).limit(100);
+      let query = client.from("orders").select("*, order_items(*), payments(*), order_status_history(*)");
+      if (UUID_REGEX.test(authUser.uid)) {
+        query = query.or(`external_user_id.eq.${authUser.uid},auth_user_id.eq.${authUser.uid}`);
+      } else {
+        query = query.eq("external_user_id", authUser.uid);
+      }
+      const { data, error } = await query.order("created_at", { ascending: false }).limit(100);
       if (error) {
         res.status(502).json({ error: formatSupabaseError(error, true) });
         return;
       }
       res.json({ orders: data || [] });
     } catch (error) {
-      const message = error instanceof Error ? error.message : "Failed to load your orders.";
-      res.status(500).json({ error: message });
+      handleInternalError(res, "GET /api/orders/my", error);
     }
   }
 );
 app.get(
   "/api/orders/:orderNumber/track",
   requireTrustedOrigin,
+  orderTrackingLimiter,
   requireAuthenticatedUser,
   async (req, res) => {
     try {
-      const orderNumber = String(req.params.orderNumber || "").trim();
-      if (!ORDER_NUMBER_REGEX.test(orderNumber)) {
-        res.status(400).json({ error: "Invalid order number format." });
+      const rawIdentifier = String(req.params.orderNumber || "").trim().replace(/^#/, "");
+      const isUuid = UUID_REGEX.test(rawIdentifier);
+      if (!isUuid && !ORDER_NUMBER_REGEX.test(rawIdentifier)) {
+        res.status(400).json({ error: "Invalid order number format (e.g. GG-2026-01001)." });
         return;
       }
-      const { client, hasSecretKey } = getSupabaseClient("admin");
-      if (!hasSecretKey) {
-        res.status(503).json({ error: "SUPABASE_SECRET_KEY is required to track orders." });
-        return;
-      }
+      const client = getRequiredAdminSupabaseClient(res, "track orders");
+      if (!client) return;
       const authUser = req.authUser;
-      const { data, error } = await client.from("orders").select("*, order_items(*), payments(*), order_status_history(*)").eq("order_number", orderNumber).maybeSingle();
+      const baseQuery = client.from("orders").select("*, order_items(*), payments(*), order_status_history(*)");
+      const { data, error } = await (isUuid ? baseQuery.eq("id", rawIdentifier) : baseQuery.eq("order_number", rawIdentifier.toUpperCase())).maybeSingle();
       if (error) {
         res.status(502).json({ error: formatSupabaseError(error, true) });
         return;
@@ -1404,15 +1794,14 @@ app.get(
         res.status(404).json({ error: "Order not found." });
         return;
       }
-      const isOwner = data.external_user_id === authUser.uid;
+      const isOwner = data.external_user_id === authUser.uid || Boolean(data.auth_user_id) && data.auth_user_id === authUser.uid;
       if (!isOwner && !await isVerifiedActiveAdmin(authUser)) {
         res.status(404).json({ error: "Order not found." });
         return;
       }
       res.json({ order: data });
     } catch (error) {
-      const message = error instanceof Error ? error.message : "Failed to track order.";
-      res.status(500).json({ error: message });
+      handleInternalError(res, "GET /api/orders/:orderNumber/track", error);
     }
   }
 );
@@ -1423,11 +1812,8 @@ app.get(
   requireAdminAuth,
   async (_req, res) => {
     try {
-      const { client, hasSecretKey } = getSupabaseClient("admin");
-      if (!hasSecretKey) {
-        res.status(503).json({ error: "SUPABASE_SECRET_KEY is required to manage orders." });
-        return;
-      }
+      const client = getRequiredAdminSupabaseClient(res, "manage orders");
+      if (!client) return;
       const { data, error } = await client.from("orders").select("*, order_items(*), payments(*), order_status_history(*)").order("created_at", { ascending: false }).limit(250);
       if (error) {
         res.status(502).json({ error: formatSupabaseError(error, true) });
@@ -1435,8 +1821,7 @@ app.get(
       }
       res.json({ orders: data || [] });
     } catch (error) {
-      const message = error instanceof Error ? error.message : "Failed to fetch admin orders.";
-      res.status(500).json({ error: message });
+      handleInternalError(res, "GET /api/admin/orders", error);
     }
   }
 );
@@ -1452,11 +1837,8 @@ app.patch(
         res.status(400).json({ error: "Invalid order ID." });
         return;
       }
-      const { client, hasSecretKey } = getSupabaseClient("admin");
-      if (!hasSecretKey) {
-        res.status(503).json({ error: "SUPABASE_SECRET_KEY is required to update order status." });
-        return;
-      }
+      const client = getRequiredAdminSupabaseClient(res, "update order status");
+      if (!client) return;
       const body = req.body || {};
       const orderStatus = String(body.orderStatus || "").trim().toLowerCase();
       if (!ORDER_STATUSES.has(orderStatus)) {
@@ -1519,8 +1901,7 @@ app.patch(
       });
       res.json({ order: data });
     } catch (error) {
-      const message = error instanceof Error ? error.message : "Failed to update order status.";
-      res.status(500).json({ error: message });
+      handleInternalError(res, "PATCH /api/admin/orders/:id/status", error);
     }
   }
 );
@@ -1536,11 +1917,8 @@ app.patch(
         res.status(400).json({ error: "Invalid payment ID." });
         return;
       }
-      const { client, hasSecretKey } = getSupabaseClient("admin");
-      if (!hasSecretKey) {
-        res.status(503).json({ error: "SUPABASE_SECRET_KEY is required to verify payments." });
-        return;
-      }
+      const client = getRequiredAdminSupabaseClient(res, "verify payments");
+      if (!client) return;
       const body = req.body || {};
       const paymentStatus = String(body.paymentStatus || "").trim().toLowerCase();
       if (!ADMIN_VERIFY_PAYMENT_STATUSES.has(paymentStatus)) {
@@ -1570,7 +1948,8 @@ app.patch(
       if (error) {
         console.error("Supabase verify_ecommerce_payment RPC error:", error);
         if (error.code === "P0001") {
-          res.status(400).json({ error: error.message });
+          const messageText = typeof error.message === "string" ? error.message.trim() : "";
+          res.status(400).json({ error: messageText || "Unable to verify payment." });
           return;
         }
         res.status(502).json({ error: formatSupabaseError(error, true) });
@@ -1578,8 +1957,7 @@ app.patch(
       }
       res.json({ result: data });
     } catch (error) {
-      const message = error instanceof Error ? error.message : "Failed to verify payment.";
-      res.status(500).json({ error: message });
+      handleInternalError(res, "PATCH /api/admin/payments/:id/verify", error);
     }
   }
 );
@@ -1686,17 +2064,258 @@ function injectDynamicSeoHtml(html, seo, req) {
     /<meta\s+name="twitter:card"\s+content="[^"]*"\s*\/?>/i,
     `<meta name="twitter:card" content="${escapeHtmlAttr(twitterCard)}" />`
   );
+  const hasOgUrl = /<meta\s+property="og:url"\s+content="[^"]*"\s*\/?>/i.test(out);
+  if (hasOgUrl) {
+    out = out.replace(
+      /<meta\s+property="og:url"\s+content="[^"]*"\s*\/?>/i,
+      `<meta property="og:url" content="${escapeHtmlAttr(canonicalUrl)}" />`
+    );
+  }
+  const hasCanonical = /<link\s+rel="canonical"\s+href="[^"]*"\s*\/?>/i.test(out);
+  if (hasCanonical) {
+    out = out.replace(
+      /<link\s+rel="canonical"\s+href="[^"]*"\s*\/?>/i,
+      `<link rel="canonical" href="${escapeHtmlAttr(canonicalUrl)}" />`
+    );
+  }
   const extraTags = [
     `<meta name="robots" content="${escapeHtmlAttr(robots)}" />`,
     seo.siteName ? `<meta property="og:site_name" content="${escapeHtmlAttr(seo.siteName)}" />` : "",
-    `<meta property="og:url" content="${escapeHtmlAttr(canonicalUrl)}" />`,
-    `<link rel="canonical" href="${escapeHtmlAttr(canonicalUrl)}" />`,
+    !hasOgUrl ? `<meta property="og:url" content="${escapeHtmlAttr(canonicalUrl)}" />` : "",
+    !hasCanonical ? `<link rel="canonical" href="${escapeHtmlAttr(canonicalUrl)}" />` : "",
     ogImage ? `<meta name="twitter:image" content="${escapeHtmlAttr(ogImage)}" />` : ""
   ].filter(Boolean).join("\n    ");
   out = out.replace("</head>", `    ${extraTags}
   </head>`);
   return out;
 }
+var KNOWN_EXACT_ROUTES = /* @__PURE__ */ new Set([
+  "/",
+  "/shop",
+  "/gift-studio",
+  "/cart",
+  "/checkout",
+  "/checkout/success",
+  "/checkout/cancel",
+  "/login",
+  "/profile",
+  "/track-order",
+  "/wishlist",
+  "/admin",
+  "/about",
+  "/contact",
+  "/book-appointment",
+  "/faq",
+  "/shipping",
+  "/privacy-policy",
+  "/terms-of-service",
+  "/terms-and-conditions",
+  "/refund-policy"
+]);
+var STOREFRONT_CATEGORY_SLUGS = [
+  "birthday-gifts",
+  "books-stationery",
+  "anniversary-romantic",
+  "wedding-gifts",
+  "festival-gifts",
+  "baby-kids",
+  "bags",
+  "games",
+  "personalized",
+  "corporate-gifts",
+  "hampers",
+  "home-decor",
+  "kitchen-dining"
+];
+function normalizeRoutePath(rawPath) {
+  const clean = (rawPath || "/").split("?")[0];
+  if (clean.length > 1) {
+    return clean.replace(/\/+$/, "") || "/";
+  }
+  return clean || "/";
+}
+function isKnownAppRoute(rawPath) {
+  const normalized = normalizeRoutePath(rawPath);
+  if (KNOWN_EXACT_ROUTES.has(normalized)) return true;
+  if (/^\/category\/[a-z0-9-]+(?:\/[a-z0-9-]+)?$/.test(normalized)) return true;
+  if (/^\/product\/[a-zA-Z0-9_-]{1,128}$/.test(normalized)) return true;
+  return false;
+}
+function injectNotFoundSeoHtml(html) {
+  let out = html.replace(
+    /<title>[\s\S]*?<\/title>/i,
+    "<title>Page Not Found (404) | Gift Gallery</title>"
+  );
+  out = out.replace(/<link\s+rel="canonical"\s+href="[^"]*"\s*\/?>/gi, "");
+  out = out.replace(/<meta\s+property="og:url"\s+content="[^"]*"\s*\/?>/gi, "");
+  if (/<meta\s+name="robots"\s+content="[^"]*"\s*\/?>/i.test(out)) {
+    out = out.replace(
+      /<meta\s+name="robots"\s+content="[^"]*"\s*\/?>/i,
+      '<meta name="robots" content="noindex, nofollow" />'
+    );
+  } else {
+    out = out.replace("</head>", '    <meta name="robots" content="noindex, nofollow" />\n  </head>');
+  }
+  return out;
+}
+function escapeXml(value) {
+  return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&apos;");
+}
+function toSitemapLastmod(rawDate) {
+  if (rawDate) {
+    const parsed = new Date(rawDate);
+    if (!Number.isNaN(parsed.getTime())) {
+      return parsed.toISOString();
+    }
+  }
+  return (/* @__PURE__ */ new Date()).toISOString();
+}
+app.get("/robots.txt", (_req, res) => {
+  const baseUrl = resolveTrustedAppUrl();
+  const body = [
+    "User-agent: *",
+    "Allow: /",
+    "Disallow: /admin",
+    "Disallow: /api",
+    "Disallow: /checkout",
+    "Disallow: /cart",
+    "Disallow: /profile",
+    "",
+    `Sitemap: ${baseUrl}/sitemap.xml`,
+    ""
+  ].join("\n");
+  res.setHeader("Content-Type", "text/plain; charset=utf-8");
+  res.setHeader("Cache-Control", "public, max-age=300");
+  res.send(body);
+});
+app.get("/llms.txt", (_req, res) => {
+  const baseUrl = resolveTrustedAppUrl();
+  const lines = [
+    "# Gift Gallery",
+    "",
+    "> Handcrafted personalized gifts, curated luxury gift hampers, stationery, games, luggage, and keepsakes from Andheri East, Mumbai with delivery across India.",
+    "",
+    "## Store Details",
+    `- Website: ${baseUrl}`,
+    "- Address: Shop No 1, Opp: Crescent Exotica, Charlie Gomes Chawl, Marol Village Rd, Bori Colony, Marol, Andheri East, Mumbai, Maharashtra 400059",
+    "- Phone: +91 86525 35050",
+    "- Email: narpatrock13@gmail.com",
+    "- Hours: Monday - Sunday, 10:00 AM - 9:00 PM IST",
+    "",
+    "## Key Pages",
+    `- [Home](${baseUrl}/): Storefront highlights, featured collections, and bestsellers.`,
+    `- [Shop All Gifts](${baseUrl}/shop): Complete catalog with category, occasion, and budget filters.`,
+    `- [Personalized Gifts](${baseUrl}/category/personalized): Custom engraved and photo keepsakes.`,
+    `- [Gift Hampers & Combos](${baseUrl}/category/hampers): Curated gift boxes and celebration hampers.`,
+    `- [AI Gift Concierge](${baseUrl}/gift-studio): Personalized gift ideas and recommendations.`,
+    `- [Book an Appointment](${baseUrl}/book-appointment): Schedule an in-store or video gifting consultation.`,
+    `- [Track Order](${baseUrl}/track-order): Check delivery status using an order number.`,
+    `- [About Us](${baseUrl}/about): Our story and Mumbai boutique details.`,
+    `- [Contact Us](${baseUrl}/contact): Store directions, phone, WhatsApp, and email support.`,
+    `- [FAQs](${baseUrl}/faq): Answers on payments, delivery timelines, and customizations.`,
+    `- [Shipping & Returns](${baseUrl}/shipping): Pan-India delivery timelines and replacement policy.`,
+    `- [Privacy Policy](${baseUrl}/privacy-policy): Customer privacy and data protection details.`,
+    `- [Terms & Conditions](${baseUrl}/terms-and-conditions): Storefront terms of service.`,
+    `- [Refund Policy](${baseUrl}/refund-policy): Replacement and refund guidelines.`,
+    `- [XML Sitemap](${baseUrl}/sitemap.xml): Full index of public pages, categories, and active products.`,
+    ""
+  ].join("\n");
+  res.setHeader("Content-Type", "text/plain; charset=utf-8");
+  res.setHeader("Cache-Control", "public, max-age=300");
+  res.send(lines);
+});
+app.get("/sitemap.xml", mediaLimiter, async (_req, res) => {
+  const baseUrl = resolveTrustedAppUrl();
+  const fallbackLastmod = (/* @__PURE__ */ new Date()).toISOString();
+  const urlEntries = /* @__PURE__ */ new Map();
+  const addEntry = (pathPart, lastmod, changefreq, priority) => {
+    const cleanPath = pathPart === "/" ? "/" : pathPart.replace(/\/+$/, "");
+    const loc = cleanPath === "/" ? `${baseUrl}/` : `${baseUrl}${cleanPath}`;
+    if (!urlEntries.has(loc)) {
+      urlEntries.set(loc, { loc, lastmod, changefreq, priority });
+    }
+  };
+  const publicPages = [
+    { path: "/", changefreq: "daily", priority: "1.0" },
+    { path: "/shop", changefreq: "daily", priority: "0.9" },
+    { path: "/gift-studio", changefreq: "weekly", priority: "0.7" },
+    { path: "/book-appointment", changefreq: "weekly", priority: "0.7" },
+    { path: "/track-order", changefreq: "weekly", priority: "0.5" },
+    { path: "/about", changefreq: "monthly", priority: "0.6" },
+    { path: "/contact", changefreq: "monthly", priority: "0.6" },
+    { path: "/faq", changefreq: "monthly", priority: "0.6" },
+    { path: "/shipping", changefreq: "monthly", priority: "0.5" },
+    { path: "/privacy-policy", changefreq: "yearly", priority: "0.4" },
+    { path: "/terms-and-conditions", changefreq: "yearly", priority: "0.4" },
+    { path: "/refund-policy", changefreq: "yearly", priority: "0.4" }
+  ];
+  for (const page of publicPages) {
+    addEntry(page.path, fallbackLastmod, page.changefreq, page.priority);
+  }
+  const cfg = resolveSupabaseConfig();
+  if (cfg) {
+    try {
+      const readClient = cfg.publicKey ? getSupabaseClient("public").client : getSupabaseClient("admin").client;
+      let catRes = await readClient.from("product_categories").select("id, slug, parent_id, updated_at, created_at").eq("is_active", true).order("display_order", { ascending: true }).limit(500);
+      if (catRes.error && cfg.hasSecretKey && (catRes.error.code === "42501" || (catRes.error.message || "").toLowerCase().includes("permission denied"))) {
+        catRes = await getSupabaseClient("admin").client.from("product_categories").select("id, slug, parent_id, updated_at, created_at").eq("is_active", true).order("display_order", { ascending: true }).limit(500);
+      }
+      if (!catRes.error && Array.isArray(catRes.data)) {
+        const slugById = /* @__PURE__ */ new Map();
+        for (const cat of catRes.data) {
+          if (cat.id && cat.slug) slugById.set(cat.id, cat.slug);
+        }
+        for (const cat of catRes.data) {
+          const slug = String(cat.slug || "").trim();
+          if (!/^[a-z0-9-]+$/.test(slug)) continue;
+          const parentSlug = cat.parent_id ? slugById.get(cat.parent_id) : void 0;
+          const catPath = parentSlug ? `/category/${parentSlug}/${slug}` : `/category/${slug}`;
+          addEntry(catPath, toSitemapLastmod(cat.updated_at || cat.created_at), "weekly", "0.8");
+        }
+      }
+      let prodRes = await readClient.from("products").select("id, updated_at, created_at").eq("status", "active").order("updated_at", { ascending: false }).limit(5e3);
+      if (prodRes.error && cfg.hasSecretKey && (prodRes.error.code === "42501" || (prodRes.error.message || "").toLowerCase().includes("permission denied"))) {
+        prodRes = await getSupabaseClient("admin").client.from("products").select("id, updated_at, created_at").eq("status", "active").order("updated_at", { ascending: false }).limit(5e3);
+      }
+      if (!prodRes.error && Array.isArray(prodRes.data)) {
+        for (const prod of prodRes.data) {
+          const id = String(prod.id || "").trim();
+          if (!id || !/^[a-zA-Z0-9_-]{1,128}$/.test(id)) continue;
+          addEntry(
+            `/product/${encodeURIComponent(id)}`,
+            toSitemapLastmod(prod.updated_at || prod.created_at),
+            "weekly",
+            "0.8"
+          );
+        }
+      }
+    } catch (err) {
+      console.warn("[GET /sitemap.xml] Failed to fetch Supabase entries:", err);
+    }
+  }
+  for (const slug of STOREFRONT_CATEGORY_SLUGS) {
+    addEntry(`/category/${slug}`, fallbackLastmod, "weekly", "0.8");
+  }
+  const xmlUrls = Array.from(urlEntries.values()).map(
+    (entry) => `  <url>
+    <loc>${escapeXml(entry.loc)}</loc>
+    <lastmod>${escapeXml(entry.lastmod)}</lastmod>
+    <changefreq>${entry.changefreq}</changefreq>
+    <priority>${entry.priority}</priority>
+  </url>`
+  ).join("\n");
+  const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+${xmlUrls}
+</urlset>
+`;
+  res.setHeader("Content-Type", "application/xml; charset=utf-8");
+  res.setHeader("Cache-Control", "public, max-age=300");
+  res.send(xml);
+});
+app.all("/api/*", (_req, res) => {
+  res.status(404).json({ error: "API endpoint not found." });
+});
 async function startServer() {
   if (!useProductionStatic) {
     const { createServer: createViteServer } = await import("vite");
@@ -1728,19 +2347,52 @@ async function startServer() {
         }
       ] : []
     });
+    app.use(async (req, res, next) => {
+      if (req.method !== "GET") return next();
+      const reqPath = req.path;
+      if (reqPath.startsWith("/api/") || reqPath.startsWith("/@") || reqPath.startsWith("/src/") || reqPath.startsWith("/node_modules/") || reqPath.startsWith("/assets/")) {
+        return next();
+      }
+      const ext = path.extname(reqPath);
+      if (ext && ext !== ".html") {
+        return next();
+      }
+      if (isKnownAppRoute(reqPath)) {
+        return next();
+      }
+      try {
+        const rawHtml = fs.readFileSync(path.resolve(__dirname, "index.html"), "utf8");
+        const transformed = await vite.transformIndexHtml(req.originalUrl, rawHtml);
+        const notFoundHtml = injectNotFoundSeoHtml(transformed);
+        res.status(404);
+        res.setHeader("Content-Type", "text/html; charset=utf-8");
+        res.setHeader("Cache-Control", "no-cache");
+        res.send(notFoundHtml);
+      } catch (err) {
+        next(err);
+      }
+    });
     app.use(vite.middlewares);
   } else {
     app.use(express.static(distPath, { index: false }));
     app.get("*", async (req, res) => {
+      const knownRoute = isKnownAppRoute(req.path);
+      if (!knownRoute) {
+        const ext = path.extname(req.path);
+        if (ext && ext !== ".html") {
+          res.status(404).type("text/plain").send("Not Found");
+          return;
+        }
+      }
       try {
         const rawHtml = fs.readFileSync(indexHtmlPath, "utf8");
-        const seo = await getServerSeoSettings();
-        const html = injectDynamicSeoHtml(rawHtml, seo, req);
+        const html = knownRoute ? injectDynamicSeoHtml(rawHtml, await getServerSeoSettings(), req) : injectNotFoundSeoHtml(rawHtml);
+        res.status(knownRoute ? 200 : 404);
         res.setHeader("Content-Type", "text/html; charset=utf-8");
         res.setHeader("Cache-Control", "no-cache");
         res.send(html);
       } catch {
-        res.sendFile(indexHtmlPath);
+        res.status(knownRoute ? 200 : 404).sendFile(indexHtmlPath);
       }
     });
   }

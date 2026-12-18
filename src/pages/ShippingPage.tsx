@@ -44,6 +44,10 @@ export const ShippingPage: React.FC = () => {
             shipment tracking.
           </li>
           <li>
+            <strong>Payment &amp; Delivery Charges:</strong> Pay securely by UPI. Delivery is free
+            across India on all orders.
+          </li>
+          <li>
             <strong>Complimentary Gift Wrapping:</strong> Every order is carefully wrapped with
             signature presentation and a personalized gift note at no extra cost.
           </li>
@@ -83,8 +87,8 @@ export const ShippingPage: React.FC = () => {
           </li>
           <li>
             <strong>Replacement / Refund:</strong> Once verified, a replacement will be dispatched
-            immediately, or a full refund issued within 5–7 business days to your original payment
-            method.
+            immediately, or a full refund issued within 5–7 business days to your original UPI
+            payment method.
           </li>
         </ul>
       </section>

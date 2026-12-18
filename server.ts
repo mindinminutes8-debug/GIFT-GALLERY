@@ -721,7 +721,7 @@ const ALLOWED_MEDIA_MIME_TYPES = new Set([
 const ALLOWED_VISION_MIME_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 
 const FIXED_CONCIERGE_INSTRUCTION =
-  'You are the Gift Gallery Concierge at Shop No 1, Marol Village Rd, Andheri East, Mumbai. Help customers choose luxury artisanal gifts across our 11 categories: Birthday Gifts, Books & Stationery, Anniversary & Romantic, Wedding Gifts, Festival Gifts, Baby & Kids, Personalized Gifts, Corporate Gifts, Gift Hampers & Combos, Home Decor, and Kitchen & Dining. Quote budgets in INR (₹), highlight free pan-India shipping on all orders (₹0 delivery charges), free gift wrapping above ₹1,999, Cash on Delivery (COD) and UPI payment availability, and keep answers warm, helpful, and concise.';
+  'You are the Gift Gallery Concierge at Shop No 1, Marol Village Rd, Andheri East, Mumbai. Help customers choose luxury artisanal gifts across our 11 categories: Birthday Gifts, Books & Stationery, Anniversary & Romantic, Wedding Gifts, Festival Gifts, Baby & Kids, Personalized Gifts, Corporate Gifts, Gift Hampers & Combos, Home Decor, and Kitchen & Dining. Quote budgets in INR (₹), highlight free pan-India shipping on all orders (₹0 delivery charges), free gift wrapping above ₹1,999, and UPI-only payments ("Pay securely by UPI. Delivery is free."), and keep answers warm, helpful, and concise.';
 
 app.get('/api/health', (_req, res) => {
   res.json({ ok: true, service: 'gift-gallery-api' });
@@ -1734,7 +1734,7 @@ app.post('/api/gemini/tts', requireTrustedOrigin, ttsLimiter, async (req, res) =
 });
 
 // ============================================================================
-// Secure E-Commerce APIs (COD & UPI Only — No Stripe, ₹0 Delivery Charges)
+// Secure E-Commerce APIs (UPI Only — ₹0 Delivery Charges)
 // ============================================================================
 
 const ORDER_STATUSES = new Set([
@@ -1777,7 +1777,7 @@ app.get('/api/categories', mediaLimiter, async (_req, res) => {
   }
 });
 
-// Public read: store COD & UPI payment settings
+// Public read: store UPI payment settings (COD permanently disabled)
 app.get('/api/payment-settings', mediaLimiter, async (_req, res) => {
   try {
     const { client } = getSupabaseClient('public');
@@ -1794,24 +1794,26 @@ app.get('/api/payment-settings', mediaLimiter, async (_req, res) => {
       return;
     }
     res.json({
-      settings: data || {
-        id: 'default',
-        payee_name: 'Gift Gallery',
-        primary_upi_id: '',
-        secondary_upi_id: '',
-        secondary_payee_name: '',
-        qr_image_url: '',
-        instructions: '',
-        enable_upi: false,
-        enable_cod: true,
-      },
+      settings: data
+        ? { ...data, enable_cod: false }
+        : {
+            id: 'default',
+            payee_name: 'Gift Gallery',
+            primary_upi_id: '',
+            secondary_upi_id: '',
+            secondary_payee_name: '',
+            qr_image_url: '',
+            instructions: '',
+            enable_upi: false,
+            enable_cod: false,
+          },
     });
   } catch (error) {
     handleInternalError(res, 'GET /api/payment-settings', error);
   }
 });
 
-// Admin: configure live UPI IDs & COD toggle (replaces placeholder payment settings)
+// Admin: configure live UPI IDs & payment instructions (COD permanently disabled)
 app.put(
   '/api/admin/payment-settings',
   requireTrustedOrigin,
@@ -1830,14 +1832,14 @@ app.put(
       const qrImageUrl = String(body.qrImageUrl || '').trim().slice(0, 2048);
       const instructions = String(body.instructions || '').trim().slice(0, 1000);
       const enableUpi = Boolean(body.enableUpi);
-      const enableCod = Boolean(body.enableCod);
+      const enableCod = false;
 
       if (payeeName.length < 2) {
         res.status(400).json({ error: 'Payee name must be at least 2 characters.' });
         return;
       }
-      if (!enableUpi && !enableCod) {
-        res.status(400).json({ error: 'Enable at least one payment method (COD or UPI).' });
+      if (!enableUpi) {
+        res.status(400).json({ error: 'UPI payment must remain enabled for checkout.' });
         return;
       }
       if (primaryUpiId && !UPI_ID_REGEX.test(primaryUpiId)) {
@@ -1870,7 +1872,7 @@ app.put(
             qr_image_url: qrImageUrl,
             instructions,
             enable_upi: enableUpi,
-            enable_cod: enableCod,
+            enable_cod: false,
             updated_by: actorEmail,
             updated_at: new Date().toISOString(),
           },
@@ -1899,7 +1901,7 @@ app.put(
   }
 );
 
-// Authenticated Customer Checkout: server-authoritative pricing, stock, COD/UPI validation, atomic RPC
+// Authenticated Customer Checkout: server-authoritative pricing, stock, UPI validation, atomic RPC
 app.post(
   '/api/orders',
   requireTrustedOrigin,
@@ -1964,9 +1966,15 @@ app.post(
         res.status(400).json({ error: 'Please enter a valid postal / PIN code.' });
         return;
       }
-      if (paymentMethod !== 'COD' && paymentMethod !== 'UPI') {
+      if (paymentMethod === 'COD') {
         res.status(400).json({
-          error: 'Only Cash on Delivery (COD) and UPI payments are supported.',
+          error: 'Cash on Delivery (COD) is no longer available. Pay securely by UPI. Delivery is free.',
+        });
+        return;
+      }
+      if (paymentMethod !== 'UPI') {
+        res.status(400).json({
+          error: 'Only UPI payments are accepted. Pay securely by UPI. Delivery is free.',
         });
         return;
       }
@@ -2814,6 +2822,7 @@ app.get('/llms.txt', (_req, res) => {
     '- Phone: +91 86525 35050',
     '- Email: narpatrock13@gmail.com',
     '- Hours: Monday - Sunday, 10:00 AM - 9:00 PM IST',
+    '- Payment & Delivery: Pay securely by UPI. Delivery is free.',
     '',
     '## Key Pages',
     `- [Home](${baseUrl}/): Storefront highlights, featured collections, and bestsellers.`,
@@ -2825,7 +2834,7 @@ app.get('/llms.txt', (_req, res) => {
     `- [Track Order](${baseUrl}/track-order): Check delivery status using an order number.`,
     `- [About Us](${baseUrl}/about): Our story and Mumbai boutique details.`,
     `- [Contact Us](${baseUrl}/contact): Store directions, phone, WhatsApp, and email support.`,
-    `- [FAQs](${baseUrl}/faq): Answers on payments, delivery timelines, and customizations.`,
+    `- [FAQs](${baseUrl}/faq): Answers on UPI payments, free delivery timelines, and customizations.`,
     `- [Shipping & Returns](${baseUrl}/shipping): Pan-India delivery timelines and replacement policy.`,
     `- [Privacy Policy](${baseUrl}/privacy-policy): Customer privacy and data protection details.`,
     `- [Terms & Conditions](${baseUrl}/terms-and-conditions): Storefront terms of service.`,

@@ -247,7 +247,7 @@ export interface SecureCheckoutInput {
   shippingCity: string;
   shippingState?: string;
   shippingPincode: string;
-  paymentMethod: 'COD' | 'UPI';
+  paymentMethod: 'UPI';
   items: SecureCheckoutItemInput[];
   pointsToRedeem?: number;
   orderNotes?: string;
@@ -266,7 +266,7 @@ export interface SecureCheckoutOrderResponse {
   totalAmount: number;
   pointsRedeemed: number;
   pointsEarned: number;
-  paymentMethod: 'COD' | 'UPI';
+  paymentMethod: 'UPI';
   paymentStatus: string;
   orderStatus: string;
   items: Array<{

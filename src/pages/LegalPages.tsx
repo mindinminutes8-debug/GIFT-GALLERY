@@ -70,8 +70,8 @@ export const LegalPages: React.FC = () => {
               <p>
                 When you browse our catalog or place an order, we may collect the recipient's name,
                 delivery address, contact email, and phone number to fulfill and track your order.
-                Payment details are processed directly via secure payment gateways and are never
-                stored on our servers.
+                Pay securely by UPI. Delivery is free. We collect only your UTR transaction
+                reference and optional payment screenshot for order verification.
               </p>
               <h3 className="text-lg font-serif font-bold text-burgundy pt-2">
                 2. How We Use Your Information
@@ -164,7 +164,10 @@ export const LegalPages: React.FC = () => {
                 <li>We will dispatch a complimentary replacement immediately upon verification.</li>
                 <li>
                   If a replacement is unavailable, a 100% refund will be issued to your original
-                  payment method within 5–7 business days.
+                  UPI payment method within 5–7 business days.
+                </li>
+                <li>
+                  Pay securely by UPI. Delivery is free on all eligible orders and replacements.
                 </li>
                 <li>
                   Artisanal gourmet items (chocolates, dry fruits) are covered for transit quality
@@ -193,6 +196,10 @@ export const LegalPages: React.FC = () => {
                 </li>
                 <li>
                   <strong>Rest of India:</strong> {shippingSettings.zone3Timeline}.
+                </li>
+                <li>
+                  <strong>Payment &amp; Delivery Charges:</strong> Pay securely by UPI. Delivery is
+                  free across India.
                 </li>
                 <li>
                   <strong>Personalized Gifts:</strong> Additional 1 to 2 business days for crafting.

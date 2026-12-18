@@ -3,7 +3,6 @@ import {
   AlertCircle,
   AlertTriangle,
   ArrowLeftRight,
-  Banknote,
   CheckCircle2,
   Copy,
   Download,
@@ -40,7 +39,6 @@ interface SupabasePaymentFormState {
   qrImageUrl: string;
   instructions: string;
   enableUpi: boolean;
-  enableCod: boolean;
   updatedAt?: string;
 }
 
@@ -52,7 +50,6 @@ const DEFAULT_FORM_STATE: SupabasePaymentFormState = {
   qrImageUrl: '',
   instructions: '',
   enableUpi: false,
-  enableCod: true,
 };
 
 function mapRowToForm(row: StorePaymentSettingsRow): SupabasePaymentFormState {
@@ -64,7 +61,6 @@ function mapRowToForm(row: StorePaymentSettingsRow): SupabasePaymentFormState {
     qrImageUrl: String(row.qr_image_url || '').trim(),
     instructions: String(row.instructions || ''),
     enableUpi: Boolean(row.enable_upi),
-    enableCod: row.enable_cod !== false,
     updatedAt: row.updated_at,
   };
 }
@@ -77,8 +73,7 @@ function areSettingsEqual(a: SupabasePaymentFormState, b: SupabasePaymentFormSta
     a.secondaryPayeeName === b.secondaryPayeeName &&
     a.qrImageUrl === b.qrImageUrl &&
     a.instructions === b.instructions &&
-    a.enableUpi === b.enableUpi &&
-    a.enableCod === b.enableCod
+    a.enableUpi === b.enableUpi
   );
 }
 
@@ -148,8 +143,8 @@ export const PaymentSettingsPanel: React.FC = () => {
     if (payee.length < 2 || payee.length > 120) {
       nextErrors.payeeName = 'Payee / business name must be between 2 and 120 characters.';
     }
-    if (!candidate.enableUpi && !candidate.enableCod) {
-      nextErrors.methods = 'Enable at least one payment method (COD or UPI).';
+    if (!candidate.enableUpi) {
+      nextErrors.methods = 'UPI payment must remain enabled for checkout.';
     }
     const primaryUpi = candidate.primaryUpiId.trim();
     if (candidate.enableUpi || primaryUpi.length > 0) {
@@ -205,7 +200,7 @@ export const PaymentSettingsPanel: React.FC = () => {
         qrImageUrl: form.qrImageUrl.trim(),
         instructions: form.instructions.trim(),
         enableUpi: form.enableUpi,
-        enableCod: form.enableCod,
+        enableCod: false,
       });
       const mapped = mapRowToForm(updated);
       setSavedBaseline(mapped);
@@ -333,10 +328,10 @@ export const PaymentSettingsPanel: React.FC = () => {
             )}
           </div>
           <h2 className="text-xl sm:text-2xl font-serif font-black text-burgundy mt-0.5">
-            COD &amp; UPI Payment Settings
+            UPI Payment Settings
           </h2>
           <p className="text-xs sm:text-sm text-stone-600 mt-1">
-            Configure Cash on Delivery (COD) and live Gift Gallery UPI QR details used by server-verified checkout.
+            Configure live Gift Gallery UPI QR details and payment instructions used by server-verified checkout.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2.5 shrink-0">
@@ -378,15 +373,15 @@ export const PaymentSettingsPanel: React.FC = () => {
         </div>
       </div>
 
-      {/* Payment Method Toggles */}
+      {/* Payment Method Toggle */}
       <div className="bg-white rounded-2xl sm:rounded-3xl border border-gold-light p-5 sm:p-7 shadow-xl shadow-burgundy/5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h3 className="text-base sm:text-lg font-serif font-bold text-burgundy">
-              Enabled Payment Methods
+              Enabled Payment Method
             </h3>
             <p className="text-xs text-stone-500">
-              Toggle Cash on Delivery and UPI QR payments for checkout (at least one must stay active; all orders carry ₹0 delivery charges).
+              Pay securely by UPI. Delivery is free. (UPI &amp; QR payments with UTR verification and ₹0 delivery charges.)
             </p>
           </div>
           {errors.methods && (
@@ -396,18 +391,12 @@ export const PaymentSettingsPanel: React.FC = () => {
           )}
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+        <div className="grid grid-cols-1 gap-3.5">
           {[
-            {
-              key: 'enableCod' as const,
-              label: 'Cash on Delivery (COD)',
-              desc: 'Pay in cash or UPI upon delivery • ₹0 delivery charges',
-              icon: Banknote,
-            },
             {
               key: 'enableUpi' as const,
               label: 'UPI & QR Payment',
-              desc: 'Dynamic UPI QR, IDs & UPI app button with UTR verification',
+              desc: 'Dynamic UPI QR, IDs & UPI app button with UTR verification • ₹0 delivery charges',
               icon: Smartphone,
             },
           ].map((item) => {
@@ -633,7 +622,7 @@ export const PaymentSettingsPanel: React.FC = () => {
                 className={`input-field h-24 py-3 resize-none ${
                   errors.instructions ? 'border-red-500' : ''
                 }`}
-                placeholder="Instructions for COD or UPI payment and submitting UTR..."
+                placeholder="Pay securely by UPI. Delivery is free. Instructions for UPI payment and submitting UTR..."
                 value={form.instructions}
                 onChange={(e) => {
                   setForm((prev) => ({ ...prev, instructions: e.target.value }));
@@ -659,7 +648,7 @@ export const PaymentSettingsPanel: React.FC = () => {
                 Customer Checkout Preview
               </h3>
               <p className="text-[11px] text-stone-500 mt-0.5">
-                Live preview of how COD and UPI QR appear on checkout.
+                Live preview of how UPI QR appears on checkout.
               </p>
             </div>
 
@@ -669,9 +658,6 @@ export const PaymentSettingsPanel: React.FC = () => {
                   Live Checkout Status
                 </span>
                 <div className="flex items-center gap-1.5">
-                  <span className="px-2 py-0.5 rounded-full bg-white/10 text-[10px] font-bold">
-                    {form.enableCod ? 'COD Active' : 'COD Off'}
-                  </span>
                   <span className="px-2 py-0.5 rounded-full bg-white/10 text-[10px] font-bold">
                     {form.enableUpi ? 'UPI Active' : 'UPI Off'}
                   </span>
@@ -818,7 +804,7 @@ export const PaymentSettingsPanel: React.FC = () => {
                 )}
 
                 <p className="text-[11px] text-stone-500">
-                  Customers see enabled COD and UPI options computed against server-verified order totals.
+                  Pay securely by UPI. Delivery is free. Customers pay against server-verified order totals.
                 </p>
               </div>
 

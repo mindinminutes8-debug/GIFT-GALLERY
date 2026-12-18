@@ -6,8 +6,6 @@ import {
   ArrowLeft,
   ArrowRight,
   Award,
-  Banknote,
-  CheckCircle2,
   Clock,
   Copy,
   Image as ImageIcon,
@@ -56,7 +54,7 @@ const DEFAULT_STORE_PAYMENT_SETTINGS: StorePaymentSettingsRow = {
   qr_image_url: '',
   instructions: '',
   enable_upi: false,
-  enable_cod: true,
+  enable_cod: false,
 };
 
 export const CheckoutPage: React.FC = () => {
@@ -102,7 +100,7 @@ export const CheckoutPage: React.FC = () => {
     zipCode: '',
     phone: '',
     orderNotes: '',
-    paymentMethod: 'COD' as 'COD' | 'UPI',
+    paymentMethod: 'UPI' as const,
   });
 
   useEffect(() => {
@@ -115,7 +113,7 @@ export const CheckoutPage: React.FC = () => {
         }
       })
       .catch(() => {
-        // Keep safe default (COD enabled) if payment settings fail to load transiently
+        // Keep safe default if payment settings fail to load transiently
       })
       .finally(() => {
         if (!cancelled) setLoadingPaymentSettings(false);
@@ -171,21 +169,11 @@ export const CheckoutPage: React.FC = () => {
   const hasValidPrimaryUpi = !validateUpiId(primaryUpiId);
   const hasValidSecondaryUpi = Boolean(secondaryUpiId && UPI_ID_REGEX.test(secondaryUpiId));
   const isUpiEnabled = Boolean(paymentSettings.enable_upi && hasValidPrimaryUpi);
-  const isCodEnabled = Boolean(paymentSettings.enable_cod);
 
-  const enabledMethods = useMemo<Array<'COD' | 'UPI'>>(() => {
-    const list: Array<'COD' | 'UPI'> = [];
-    if (isUpiEnabled) list.push('UPI');
-    if (isCodEnabled) list.push('COD');
-    return list;
-  }, [isUpiEnabled, isCodEnabled]);
-
-  useEffect(() => {
-    if (enabledMethods.length > 0 && !enabledMethods.includes(form.paymentMethod)) {
-      setForm((prev) => ({ ...prev, paymentMethod: enabledMethods[0] }));
-      setUpiTarget('primary');
-    }
-  }, [enabledMethods, form.paymentMethod]);
+  const enabledMethods = useMemo<Array<'UPI'>>(
+    () => (isUpiEnabled ? ['UPI'] : []),
+    [isUpiEnabled]
+  );
 
   useEffect(() => {
     if (upiTarget === 'alternate' && !hasValidSecondaryUpi) {
@@ -311,8 +299,6 @@ export const CheckoutPage: React.FC = () => {
   }
 
   if (step === 'confirmation' && confirmedOrder) {
-    const isUpiVerification = confirmedOrder.paymentMethod === 'UPI';
-
     return (
       <div className="min-h-screen bg-cream py-12 sm:py-20">
         <div className="max-w-3xl mx-auto px-4 sm:px-6 lg:px-8">
@@ -321,52 +307,24 @@ export const CheckoutPage: React.FC = () => {
             animate={{ opacity: 1, y: 0 }}
             className="bg-white rounded-3xl border border-gold-light/80 p-6 sm:p-10 lg:p-12 shadow-xl shadow-burgundy/5 text-center space-y-8"
           >
-            <div
-              className={`w-24 h-24 rounded-full flex items-center justify-center mx-auto border-2 ${
-                isUpiVerification
-                  ? 'bg-amber-50 text-amber-600 border-amber-200'
-                  : 'bg-emerald-50 text-emerald-600 border-emerald-200'
-              }`}
-            >
-              {isUpiVerification ? (
-                <Clock className="w-12 h-12" />
-              ) : (
-                <CheckCircle2 className="w-12 h-12" />
-              )}
+            <div className="w-24 h-24 rounded-full flex items-center justify-center mx-auto border-2 bg-amber-50 text-amber-600 border-amber-200">
+              <Clock className="w-12 h-12" />
             </div>
 
             <div className="space-y-2">
-              <span
-                className={`inline-block px-3.5 py-1 rounded-full text-xs font-black uppercase tracking-widest ${
-                  isUpiVerification
-                    ? 'bg-amber-100 text-amber-800 border border-amber-200'
-                    : 'bg-gold/20 text-burgundy'
-                }`}
-              >
-                {isUpiVerification ? 'Pending verification' : 'Order Confirmed (COD)'}
+              <span className="inline-block px-3.5 py-1 rounded-full text-xs font-black uppercase tracking-widest bg-amber-100 text-amber-800 border border-amber-200">
+                Pending verification
               </span>
               <h1 className="text-3xl sm:text-5xl font-serif font-black text-burgundy">
-                {isUpiVerification ? 'Payment Submitted!' : 'Thank You for Gifting!'}
+                Payment Submitted!
               </h1>
               <p className="text-sm sm:text-base text-stone-600 max-w-lg mx-auto">
-                {isUpiVerification ? (
-                  <>
-                    Your order{' '}
-                    <strong className="font-mono text-burgundy">
-                      #{confirmedOrder.orderNumber}
-                    </strong>{' '}
-                    has been saved with status <strong>Pending verification</strong>. We will verify
-                    UTR <strong className="font-mono text-burgundy">{confirmedUtr}</strong> shortly.
-                  </>
-                ) : (
-                  <>
-                    Your Cash on Delivery order{' '}
-                    <strong className="font-mono text-burgundy">
-                      #{confirmedOrder.orderNumber}
-                    </strong>{' '}
-                    has been received and is being prepared at our Andheri East, Mumbai studio.
-                  </>
-                )}
+                Your order{' '}
+                <strong className="font-mono text-burgundy">
+                  #{confirmedOrder.orderNumber}
+                </strong>{' '}
+                has been saved with status <strong>Pending verification</strong>. We will verify
+                UTR <strong className="font-mono text-burgundy">{confirmedUtr}</strong> shortly.
               </p>
             </div>
 
@@ -419,7 +377,7 @@ export const CheckoutPage: React.FC = () => {
 
               <div className="flex justify-between pb-2.5 border-b border-gold-light/40">
                 <span className="font-bold uppercase tracking-wider text-stone-500">
-                  {confirmedOrder.paymentMethod === 'COD' ? 'Payable on Delivery' : 'Total Paid'}
+                  Total Paid
                 </span>
                 <span className="font-sans font-black text-xl text-burgundy tabular-nums">
                   {formatINR(confirmedOrder.totalAmount)}
@@ -438,11 +396,9 @@ export const CheckoutPage: React.FC = () => {
                     Payment Method
                   </span>
                   <p className="font-bold text-burgundy">
-                    {confirmedOrder.paymentMethod === 'COD'
-                      ? 'Cash on Delivery (COD)'
-                      : confirmedPaidTo === 'alternate'
-                        ? 'UPI (Alternate UPI)'
-                        : 'UPI (Primary UPI)'}
+                    {confirmedPaidTo === 'alternate'
+                      ? 'UPI (Alternate UPI)'
+                      : 'UPI (Primary UPI)'}
                   </p>
                 </div>
                 {confirmedUtr && (
@@ -530,7 +486,6 @@ export const CheckoutPage: React.FC = () => {
       })
     : '';
 
-  const requiresUtrVerification = form.paymentMethod === 'UPI';
   const utrValidationError = utrNumber.trim() ? validateUtrNumber(utrNumber) : null;
 
   const handlePlaceOrder = async () => {
@@ -547,7 +502,7 @@ export const CheckoutPage: React.FC = () => {
     }
 
     if (enabledMethods.length === 0) {
-      showToast('No payment methods are currently enabled. Please contact support.', 'error');
+      showToast('UPI payment is currently unavailable. Please contact support.', 'error');
       return;
     }
 
@@ -560,12 +515,10 @@ export const CheckoutPage: React.FC = () => {
     }
 
     const trimmedUtr = utrNumber.trim();
-    if (requiresUtrVerification) {
-      const utrErr = validateUtrNumber(trimmedUtr);
-      if (utrErr) {
-        showToast(utrErr, 'error');
-        return;
-      }
+    const utrErr = validateUtrNumber(trimmedUtr);
+    if (utrErr) {
+      showToast(utrErr, 'error');
+      return;
     }
 
     submittingRef.current = true;
@@ -578,28 +531,24 @@ export const CheckoutPage: React.FC = () => {
       const livePrimaryUpi = (liveSettings.primary_upi_id || '').trim();
       const liveSecondaryUpi = (liveSettings.secondary_upi_id || '').trim();
 
-      if (form.paymentMethod === 'UPI') {
-        if (!liveSettings.enable_upi) {
-          throw new Error('UPI payment is currently disabled. Please select Cash on Delivery.');
-        }
-        if (upiTarget === 'alternate') {
-          if (!liveSecondaryUpi || !UPI_ID_REGEX.test(liveSecondaryUpi)) {
-            setUpiTarget('primary');
-            throw new Error(
-              'Alternate UPI option is no longer available. Please select Primary UPI or Cash on Delivery.'
-            );
-          }
-        } else if (validateUpiId(livePrimaryUpi)) {
+      if (!liveSettings.enable_upi) {
+        throw new Error('UPI payment is currently unavailable. Please contact support or try again shortly.');
+      }
+      if (upiTarget === 'alternate') {
+        if (!liveSecondaryUpi || !UPI_ID_REGEX.test(liveSecondaryUpi)) {
+          setUpiTarget('primary');
           throw new Error(
-            'UPI payment configuration changed or is currently unavailable. Please review payment details.'
+            'Alternate UPI option is no longer available. Please select Primary UPI.'
           );
         }
-      } else if (form.paymentMethod === 'COD' && !liveSettings.enable_cod) {
-        throw new Error('Cash on Delivery is currently disabled. Please choose another payment method.');
+      } else if (validateUpiId(livePrimaryUpi)) {
+        throw new Error(
+          'UPI payment configuration changed or is currently unavailable. Please review payment details.'
+        );
       }
 
       let uploadedProofUrl = '';
-      if (requiresUtrVerification && screenshotFile) {
+      if (screenshotFile) {
         setUploadingScreenshot(true);
         try {
           const uploaded = await uploadPaymentScreenshot(screenshotFile);
@@ -618,7 +567,7 @@ export const CheckoutPage: React.FC = () => {
         shippingCity: form.city.trim(),
         shippingState: form.state.trim(),
         shippingPincode: form.zipCode.trim(),
-        paymentMethod: form.paymentMethod,
+        paymentMethod: 'UPI',
         items: items.map((item) => ({
           productId: item.id,
           quantity: item.quantity,
@@ -627,25 +576,17 @@ export const CheckoutPage: React.FC = () => {
         })),
         pointsToRedeem,
         orderNotes: form.orderNotes.trim(),
-        ...(form.paymentMethod === 'UPI'
-          ? {
-              upiTarget,
-              utrNumber: trimmedUtr,
-              ...(uploadedProofUrl ? { paymentProofUrl: uploadedProofUrl } : {}),
-            }
-          : {}),
+        upiTarget,
+        utrNumber: trimmedUtr,
+        ...(uploadedProofUrl ? { paymentProofUrl: uploadedProofUrl } : {}),
       });
 
       setConfirmedOrder(order);
-      setConfirmedPaidTo(order.paymentMethod === 'UPI' ? upiTarget : undefined);
-      setConfirmedUtr(order.paymentMethod === 'UPI' ? trimmedUtr : '');
+      setConfirmedPaidTo(upiTarget);
+      setConfirmedUtr(trimmedUtr);
       setStep('confirmation');
       clearCart();
-      showToast(
-        order.paymentMethod === 'UPI'
-          ? 'Order submitted for payment verification!'
-          : 'Cash on Delivery order placed successfully!'
-      );
+      showToast('Order submitted for payment verification!');
     } catch (err: unknown) {
       console.error('Order error:', err);
       void refreshCart();
@@ -980,7 +921,7 @@ export const CheckoutPage: React.FC = () => {
                       Select Payment Method
                     </h3>
                     <p className="text-xs text-stone-600 leading-relaxed">
-                      Pay by Cash on Delivery or UPI. Delivery is free. For UPI, pay the exact amount
+                      Pay securely by UPI. Delivery is free. Pay the exact amount
                       and enter the UTR (transaction reference) number to complete your order.
                     </p>
                   </div>
@@ -1246,65 +1187,8 @@ export const CheckoutPage: React.FC = () => {
                         </div>
                       )}
 
-                      {/* Cash on Delivery (COD) */}
-                      {isCodEnabled && (
-                        <div
-                          className={`p-4 sm:p-6 rounded-2xl border-2 transition-all ${
-                            form.paymentMethod === 'COD'
-                              ? 'border-burgundy bg-cream-dark shadow-sm ring-1 ring-burgundy/20'
-                              : 'border-gold-light hover:border-gold bg-white'
-                          }`}
-                        >
-                          <label className="flex items-center justify-between gap-3 cursor-pointer">
-                            <div className="flex items-center gap-3 sm:gap-4 min-w-0">
-                              <div className="w-10 h-10 sm:w-12 sm:h-12 bg-white rounded-xl flex items-center justify-center text-burgundy shadow-xs border border-gold-light/40 shrink-0">
-                                <Banknote className="w-5 h-5 sm:w-6 sm:h-6 text-burgundy" />
-                              </div>
-                              <div className="min-w-0">
-                                <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
-                                  <p className="font-bold text-sm sm:text-base text-burgundy">
-                                    Cash on Delivery (COD)
-                                  </p>
-                                  <span className="px-2 py-0.5 bg-emerald-100 text-emerald-800 text-[10px] font-black uppercase rounded-full tracking-wider">
-                                    ₹0 Delivery
-                                  </span>
-                                </div>
-                                <p className="text-xs text-text-main/60 mt-0.5">
-                                  Pay in cash or UPI upon doorstep delivery across India
-                                </p>
-                              </div>
-                            </div>
-                            <input
-                              type="radio"
-                              name="paymentChoice"
-                              value="COD"
-                              checked={form.paymentMethod === 'COD'}
-                              onChange={() => {
-                                setForm((prev) => ({ ...prev, paymentMethod: 'COD' }));
-                                setUpiTarget('primary');
-                              }}
-                              className="w-5 h-5 text-burgundy shrink-0"
-                            />
-                          </label>
-
-                          {form.paymentMethod === 'COD' && (
-                            <div className="mt-4 pt-4 border-t border-gold-light/60 text-xs text-stone-600 space-y-2">
-                              <div className="flex items-center gap-2 font-bold text-burgundy">
-                                <Truck className="w-4 h-4 text-emerald-600 shrink-0" />
-                                <span>Pay {formatINR(estimatedTotal)} when your gift arrives</span>
-                              </div>
-                              <p className="leading-relaxed text-stone-600">
-                                No extra COD surcharge and ₹0 shipping fee. Stock is reserved and
-                                final pricing is verified by our server when you confirm your order.
-                              </p>
-                            </div>
-                          )}
-                        </div>
-                      )}
-
                       {/* UTR & Screenshot Verification Form for UPI */}
-                      {requiresUtrVerification && (
-                        <div className="p-4 sm:p-6 rounded-2xl bg-cream-dark/70 border-2 border-gold/60 space-y-4">
+                      <div className="p-4 sm:p-6 rounded-2xl bg-cream-dark/70 border-2 border-gold/60 space-y-4">
                           <div>
                             <div className="flex flex-wrap items-center justify-between gap-2">
                               <p className="text-xs font-black uppercase tracking-wider text-burgundy">
@@ -1393,7 +1277,6 @@ export const CheckoutPage: React.FC = () => {
                             )}
                           </div>
                         </div>
-                      )}
                     </div>
                   )}
                 </div>
@@ -1465,9 +1348,7 @@ export const CheckoutPage: React.FC = () => {
                     ) : (
                       <>
                         <span>
-                          {requiresUtrVerification
-                            ? `Submit ${formatINR(estimatedTotal)} Payment for Verification`
-                            : `Confirm COD Order (${formatINR(estimatedTotal)})`}
+                          {`Submit ${formatINR(estimatedTotal)} Payment for Verification`}
                         </span>
                         <ArrowRight className="w-5 h-5" />
                       </>

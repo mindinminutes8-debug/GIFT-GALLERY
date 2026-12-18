@@ -6,7 +6,7 @@ import { STORE_INFO } from '../data/storeConfig';
 const FAQS = [
   {
     q: 'What payment methods do you accept and is delivery free?',
-    a: 'Pay by Cash on Delivery or UPI. Delivery is free across India on all orders. For UPI, pay the exact order amount and enter the UTR (transaction reference) number to complete your order.',
+    a: 'Pay securely by UPI. Delivery is free. Pay the exact order amount via any UPI app and enter the UTR (transaction reference) number to complete your order.',
   },
   {
     q: 'Do you provide complimentary gift wrapping and personalized cards?',

@@ -215,14 +215,6 @@ export const Footer: React.FC = () => {
               <span className="font-mono tracking-tighter font-black text-xs text-[#f37023]">I</span>
             </div>
             <div
-              className="h-8 px-3 bg-white rounded-md flex items-center justify-center shadow-xs"
-              title="Cash on Delivery (COD)"
-            >
-              <span className="font-bold text-xs text-burgundy tracking-tight">
-                Cash on Delivery
-              </span>
-            </div>
-            <div
               className="h-8 px-3 bg-emerald-50 rounded-md flex items-center justify-center shadow-xs border border-emerald-200"
               title="Free Pan-India Delivery"
             >
@@ -230,6 +222,9 @@ export const Footer: React.FC = () => {
                 Free Delivery
               </span>
             </div>
+            <span className="text-xs text-white/75 font-medium">
+              Pay securely by UPI. Delivery is free.
+            </span>
           </div>
 
           <div className="flex items-center gap-2 text-xs text-gold font-semibold">

@@ -163,7 +163,7 @@ export const CartPage: React.FC = () => {
 
             <div className="flex items-center justify-center gap-2 text-xs text-stone-500 text-center">
               <ShieldCheck className="w-4 h-4 text-gold shrink-0" />
-              <span>Pay by Cash on Delivery or UPI • Free Delivery</span>
+              <span>Pay securely by UPI. Delivery is free.</span>
             </div>
           </div>
         </div>

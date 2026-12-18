@@ -162,7 +162,7 @@ export const CartDrawer: React.FC = () => {
                   </Link>
                   <div className="flex items-center justify-center gap-2 text-[10px] font-black uppercase tracking-widest text-text-main/40">
                     <ShieldCheck className="w-3 h-3 text-gold" />
-                    Secure Checkout Guaranteed
+                    Pay securely by UPI. Delivery is free.
                   </div>
                 </div>
               </div>

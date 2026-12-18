@@ -29,10 +29,9 @@ export const CheckoutCancelPage: React.FC = () => {
           </div>
 
           <div className="bg-cream-dark rounded-2xl p-4 text-xs text-stone-700 border border-gold-light/60 space-y-1">
-            <p className="font-bold text-burgundy">Want to try a different payment method?</p>
+            <p className="font-bold text-burgundy">Want to complete your order with UPI?</p>
             <p className="text-stone-600">
-              You can also pay via instant <strong>UPI (GPay / PhonePe)</strong> or{' '}
-              <strong>Direct Bank Transfer</strong> at checkout.
+              Pay securely by <strong>UPI (GPay / PhonePe / Paytm)</strong>. Delivery is free.
             </p>
           </div>
 
