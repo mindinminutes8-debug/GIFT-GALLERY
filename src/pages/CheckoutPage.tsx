@@ -26,7 +26,7 @@ import { useCart } from '../contexts/CartContext';
 import { useToast } from '../contexts/ToastContext';
 import { STORE_INFO } from '../data/storeConfig';
 import {
-  buildUpiDeepLink,
+  buildUpiAppLinks,
   copyToClipboardSafely,
   MAX_PROOF_SIZE_BYTES,
   UPI_ID_REGEX,
@@ -90,6 +90,30 @@ export const CheckoutPage: React.FC = () => {
   const [screenshotFile, setScreenshotFile] = useState<File | null>(null);
   const [screenshotPreview, setScreenshotPreview] = useState('');
   const [uploadingScreenshot, setUploadingScreenshot] = useState(false);
+
+  const [isMobileDevice, setIsMobileDevice] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    const isMobileUa = /Android|iPhone|iPad|iPod|webOS|BlackBerry|IEMobile|Opera Mini|Mobile/i.test(
+      navigator.userAgent
+    );
+    const isCoarseNarrow =
+      window.matchMedia('(pointer: coarse)').matches && window.innerWidth < 1024;
+    return isMobileUa || isCoarseNarrow;
+  });
+
+  useEffect(() => {
+    const checkDevice = () => {
+      const isMobileUa = /Android|iPhone|iPad|iPod|webOS|BlackBerry|IEMobile|Opera Mini|Mobile/i.test(
+        navigator.userAgent
+      );
+      const isCoarseNarrow =
+        window.matchMedia('(pointer: coarse)').matches && window.innerWidth < 1024;
+      setIsMobileDevice(isMobileUa || isCoarseNarrow);
+    };
+    checkDevice();
+    window.addEventListener('resize', checkDevice);
+    return () => window.removeEventListener('resize', checkDevice);
+  }, []);
 
   const [form, setForm] = useState({
     fullName: user?.displayName || '',
@@ -466,25 +490,111 @@ export const CheckoutPage: React.FC = () => {
   }
 
   const primaryPayeeName = paymentSettings.payee_name?.trim() || STORE_INFO.storeName;
-  const upiDeepLink = hasValidPrimaryUpi
-    ? buildUpiDeepLink({
+  const primaryUpiLinks = hasValidPrimaryUpi
+    ? buildUpiAppLinks({
         upiId: primaryUpiId,
         payeeName: primaryPayeeName,
         amount: estimatedTotal,
         note: 'Gift Gallery Order',
       })
-    : '';
+    : null;
 
   const alternatePayeeName =
     paymentSettings.secondary_payee_name?.trim() || primaryPayeeName || STORE_INFO.storeName;
-  const alternateUpiDeepLink = hasValidSecondaryUpi
-    ? buildUpiDeepLink({
+  const alternateUpiLinks = hasValidSecondaryUpi
+    ? buildUpiAppLinks({
         upiId: secondaryUpiId,
         payeeName: alternatePayeeName,
         amount: estimatedTotal,
         note: 'Gift Gallery Order',
       })
-    : '';
+    : null;
+
+  const renderUpiPaymentActions = (
+    links: NonNullable<typeof primaryUpiLinks>,
+    upiId: string,
+    label: string,
+    copyLabel: string
+  ) => (
+    <div className="flex flex-col gap-4">
+      {isMobileDevice && (
+        <div className="space-y-2.5">
+          <p className="text-[10px] font-black uppercase tracking-wider text-stone-500 text-center">
+            Pay with UPI app
+          </p>
+          <div className="grid grid-cols-2 gap-2.5">
+            <a
+              href={links.gpay}
+              className="min-h-[44px] inline-flex items-center justify-center gap-2 px-3 py-2.5 bg-white hover:bg-blue-50 text-stone-900 border border-stone-200 hover:border-blue-400 rounded-xl font-bold text-xs shadow-xs transition-colors"
+            >
+              <span className="w-2.5 h-2.5 rounded-full bg-[#4285F4] shrink-0" aria-hidden="true" />
+              Google Pay
+            </a>
+            <a
+              href={links.phonepe}
+              className="min-h-[44px] inline-flex items-center justify-center gap-2 px-3 py-2.5 bg-white hover:bg-purple-50 text-stone-900 border border-stone-200 hover:border-purple-400 rounded-xl font-bold text-xs shadow-xs transition-colors"
+            >
+              <span className="w-2.5 h-2.5 rounded-full bg-[#5F259F] shrink-0" aria-hidden="true" />
+              PhonePe
+            </a>
+            <a
+              href={links.paytm}
+              className="min-h-[44px] inline-flex items-center justify-center gap-2 px-3 py-2.5 bg-white hover:bg-sky-50 text-stone-900 border border-stone-200 hover:border-sky-400 rounded-xl font-bold text-xs shadow-xs transition-colors"
+            >
+              <span className="w-2.5 h-2.5 rounded-full bg-[#00BAF2] shrink-0" aria-hidden="true" />
+              Paytm
+            </a>
+            <a
+              href={links.generic}
+              className="min-h-[44px] inline-flex items-center justify-center gap-1.5 px-3 py-2.5 bg-burgundy hover:bg-burgundy-light text-gold rounded-xl font-bold text-xs shadow-xs transition-colors"
+            >
+              <Smartphone className="w-3.5 h-3.5 shrink-0" />
+              Other UPI app
+            </a>
+          </div>
+        </div>
+      )}
+
+      <div className="flex flex-col items-center text-center bg-cream-dark/50 rounded-2xl p-4 sm:p-6 border border-gold-light/80">
+        <div className="bg-white p-3 sm:p-4 rounded-2xl border-2 border-gold-light shadow-sm">
+          <QRCodeSVG
+            value={links.generic}
+            size={200}
+            level="M"
+            bgColor="#FFFFFF"
+            fgColor="#1A0505"
+            className="w-44 h-44 sm:w-52 sm:h-52"
+          />
+        </div>
+        <p className="mt-3 text-xs sm:text-sm font-bold text-burgundy">
+          {isMobileDevice
+            ? 'Or scan the QR / copy the UPI ID in any UPI app'
+            : 'Scan with any UPI app on your phone'}
+        </p>
+        <p className="mt-0.5 text-[11px] font-mono text-stone-500">
+          {formatINR(estimatedTotal)} • {upiId}
+        </p>
+      </div>
+
+      <div className="space-y-2 text-center">
+        <span className="text-[10px] font-black uppercase tracking-wider text-stone-500 block">
+          {label}
+        </span>
+        <div className="flex flex-wrap items-center justify-center gap-2">
+          <span className="font-mono font-bold text-sm text-burgundy bg-cream-dark px-3.5 py-2 rounded-xl border border-gold-light break-all">
+            {upiId}
+          </span>
+          <button
+            type="button"
+            onClick={() => copyText(upiId, copyLabel)}
+            className="px-3.5 py-2 rounded-xl bg-cream-dark hover:bg-gold/20 text-burgundy font-bold inline-flex items-center gap-1.5 border border-gold-light transition-colors"
+          >
+            <Copy className="w-3.5 h-3.5" /> Copy UPI ID
+          </button>
+        </div>
+      </div>
+    </div>
+  );
 
   const utrValidationError = utrNumber.trim() ? validateUtrNumber(utrNumber) : null;
 
@@ -1000,54 +1110,13 @@ export const CheckoutPage: React.FC = () => {
                                   </div>
                                 </div>
 
-                                <div className="flex flex-col gap-4">
-                                  <div className="order-1 sm:order-3 flex justify-center">
-                                    <a
-                                      href={upiDeepLink}
-                                      className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-3 bg-burgundy text-gold rounded-xl font-bold text-sm sm:text-xs hover:bg-burgundy-light shadow-md shadow-burgundy/15 transition-all"
-                                    >
-                                      <Smartphone className="w-4 h-4" />
-                                      Pay with UPI app
-                                    </a>
-                                  </div>
-
-                                  <div className="order-2 sm:order-1 flex flex-col items-center text-center bg-cream-dark/50 rounded-2xl p-4 sm:p-6 border border-gold-light/80">
-                                    <div className="bg-white p-3 sm:p-4 rounded-2xl border-2 border-gold-light shadow-sm">
-                                      <QRCodeSVG
-                                        value={upiDeepLink}
-                                        size={200}
-                                        level="M"
-                                        bgColor="#FFFFFF"
-                                        fgColor="#1A0505"
-                                        className="w-44 h-44 sm:w-52 sm:h-52"
-                                      />
-                                    </div>
-                                    <p className="mt-3 text-xs sm:text-sm font-bold text-burgundy">
-                                      Scan with any UPI app (GPay, PhonePe, Paytm)
-                                    </p>
-                                    <p className="mt-0.5 text-[11px] font-mono text-stone-500">
-                                      {formatINR(estimatedTotal)} • {primaryUpiId}
-                                    </p>
-                                  </div>
-
-                                  <div className="order-3 sm:order-2 space-y-2 text-center">
-                                    <span className="text-[10px] font-black uppercase tracking-wider text-stone-500 block">
-                                      Primary UPI ID
-                                    </span>
-                                    <div className="flex flex-wrap items-center justify-center gap-2">
-                                      <span className="font-mono font-bold text-sm text-burgundy bg-cream-dark px-3.5 py-2 rounded-xl border border-gold-light break-all">
-                                        {primaryUpiId}
-                                      </span>
-                                      <button
-                                        type="button"
-                                        onClick={() => copyText(primaryUpiId, 'Primary UPI ID')}
-                                        className="px-3.5 py-2 rounded-xl bg-cream-dark hover:bg-gold/20 text-burgundy font-bold inline-flex items-center gap-1.5 border border-gold-light transition-colors"
-                                      >
-                                        <Copy className="w-3.5 h-3.5" /> Copy
-                                      </button>
-                                    </div>
-                                  </div>
-                                </div>
+                                {primaryUpiLinks &&
+                                  renderUpiPaymentActions(
+                                    primaryUpiLinks,
+                                    primaryUpiId,
+                                    'Primary UPI ID',
+                                    'Primary UPI ID'
+                                  )}
                               </div>
 
                               {paymentSettings.instructions && (
@@ -1122,56 +1191,13 @@ export const CheckoutPage: React.FC = () => {
                                   </div>
                                 </div>
 
-                                <div className="flex flex-col gap-4">
-                                  <div className="md:hidden flex justify-center">
-                                    <a
-                                      href={alternateUpiDeepLink}
-                                      className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 px-5 py-3 bg-burgundy text-gold rounded-xl font-bold text-sm hover:bg-burgundy-light shadow-md shadow-burgundy/15 transition-all"
-                                    >
-                                      <Smartphone className="w-4 h-4" />
-                                      Pay with alternate UPI app
-                                    </a>
-                                  </div>
-
-                                  <div className="flex flex-col items-center text-center bg-cream-dark/50 rounded-2xl p-4 sm:p-6 border border-gold-light/80">
-                                    <div className="bg-white p-3 sm:p-4 rounded-2xl border-2 border-gold-light shadow-sm">
-                                      <QRCodeSVG
-                                        value={alternateUpiDeepLink}
-                                        size={200}
-                                        level="M"
-                                        bgColor="#FFFFFF"
-                                        fgColor="#1A0505"
-                                        className="w-44 h-44 sm:w-52 sm:h-52"
-                                      />
-                                    </div>
-                                    <p className="mt-3 text-xs sm:text-sm font-bold text-burgundy">
-                                      Scan with any UPI app (GPay, PhonePe, Paytm)
-                                    </p>
-                                    <p className="mt-0.5 text-[11px] font-mono text-stone-500">
-                                      {formatINR(estimatedTotal)} • {secondaryUpiId}
-                                    </p>
-                                  </div>
-
-                                  <div className="space-y-2 text-center">
-                                    <span className="text-[10px] font-black uppercase tracking-wider text-stone-500 block">
-                                      Alternate UPI ID
-                                    </span>
-                                    <div className="flex flex-wrap items-center justify-center gap-2">
-                                      <span className="font-mono font-bold text-sm text-burgundy bg-cream-dark px-3.5 py-2 rounded-xl border border-gold-light break-all">
-                                        {secondaryUpiId}
-                                      </span>
-                                      <button
-                                        type="button"
-                                        onClick={() =>
-                                          copyText(secondaryUpiId, 'Alternate UPI ID')
-                                        }
-                                        className="px-3.5 py-2 rounded-xl bg-cream-dark hover:bg-gold/20 text-burgundy font-bold inline-flex items-center gap-1.5 border border-gold-light transition-colors"
-                                      >
-                                        <Copy className="w-3.5 h-3.5" /> Copy
-                                      </button>
-                                    </div>
-                                  </div>
-                                </div>
+                                {alternateUpiLinks &&
+                                  renderUpiPaymentActions(
+                                    alternateUpiLinks,
+                                    secondaryUpiId,
+                                    'Alternate UPI ID',
+                                    'Alternate UPI ID'
+                                  )}
                               </div>
 
                               {paymentSettings.instructions && (

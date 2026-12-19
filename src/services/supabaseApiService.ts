@@ -419,8 +419,8 @@ export function mapSupabaseOrderRow(raw: Record<string, unknown>): Order {
     createdAt: String(h.created_at || new Date().toISOString()),
   }));
 
-  const rawMethod = String(raw.payment_method || 'COD').toUpperCase();
-  const paymentMethod: PaymentMethodType = rawMethod === 'UPI' ? 'UPI' : 'COD';
+  const rawMethod = String(raw.payment_method || 'UPI').toUpperCase();
+  const paymentMethod: PaymentMethodType = rawMethod === 'COD' ? 'COD' : 'UPI';
 
   const subtotalAmount = Number(raw.subtotal_amount ?? 0) || 0;
   const discountAmount = Number(raw.discount_amount ?? 0) || 0;

@@ -381,7 +381,7 @@ export const PaymentSettingsPanel: React.FC = () => {
               Enabled Payment Method
             </h3>
             <p className="text-xs text-stone-500">
-              Pay securely by UPI. Delivery is free. (UPI &amp; QR payments with UTR verification and ₹0 delivery charges.)
+              Pay the exact order amount by UPI, then enter the UTR (transaction reference number) to complete your order. Delivery is free.
             </p>
           </div>
           {errors.methods && (

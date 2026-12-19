@@ -440,6 +440,29 @@ export function buildUpiDeepLink({
   return cleanNote ? `${base}&tn=${encodeURIComponent(cleanNote)}` : base;
 }
 
+export interface UpiAppLinks {
+  gpay: string;
+  phonepe: string;
+  paytm: string;
+  generic: string;
+}
+
+export function buildUpiAppLinks(params: {
+  upiId: string;
+  payeeName?: string;
+  amount: number;
+  note?: string;
+}): UpiAppLinks {
+  const generic = buildUpiDeepLink(params);
+  const query = generic.slice('upi://pay'.length);
+  return {
+    gpay: `tez://upi/pay${query}`,
+    phonepe: `phonepe://pay${query}`,
+    paytm: `paytmmp://pay${query}`,
+    generic,
+  };
+}
+
 export async function copyToClipboardSafely(value: string): Promise<boolean> {
   if (!value) return false;
   try {

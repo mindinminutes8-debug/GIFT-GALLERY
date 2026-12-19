@@ -1777,7 +1777,7 @@ app.get('/api/categories', mediaLimiter, async (_req, res) => {
   }
 });
 
-// Public read: store UPI payment settings (COD permanently disabled)
+// Public read: store UPI payment settings
 app.get('/api/payment-settings', mediaLimiter, async (_req, res) => {
   try {
     const { client } = getSupabaseClient('public');
@@ -1813,7 +1813,7 @@ app.get('/api/payment-settings', mediaLimiter, async (_req, res) => {
   }
 });
 
-// Admin: configure live UPI IDs & payment instructions (COD permanently disabled)
+// Admin: configure live UPI IDs & payment instructions
 app.put(
   '/api/admin/payment-settings',
   requireTrustedOrigin,
@@ -1966,15 +1966,9 @@ app.post(
         res.status(400).json({ error: 'Please enter a valid postal / PIN code.' });
         return;
       }
-      if (paymentMethod === 'COD') {
-        res.status(400).json({
-          error: 'Cash on Delivery (COD) is no longer available. Pay securely by UPI. Delivery is free.',
-        });
-        return;
-      }
       if (paymentMethod !== 'UPI') {
         res.status(400).json({
-          error: 'Only UPI payments are accepted. Pay securely by UPI. Delivery is free.',
+          error: 'Pay the exact order amount by UPI, then enter the UTR (transaction reference number) to complete your order. Delivery is free.',
         });
         return;
       }
@@ -2475,7 +2469,7 @@ app.patch(
   }
 );
 
-// Admin: verify UPI payment (or confirm COD collection) atomically via server-only RPC
+// Admin: verify payment atomically via server-only RPC (supports legacy orders)
 app.patch(
   '/api/admin/payments/:id/verify',
   requireTrustedOrigin,
@@ -2506,7 +2500,7 @@ app.patch(
       if (body.codCollectedAmount !== undefined && body.codCollectedAmount !== null && body.codCollectedAmount !== '') {
         const parsed = Number(body.codCollectedAmount);
         if (!Number.isFinite(parsed) || parsed < 0 || parsed > 10_000_000) {
-          res.status(400).json({ error: 'Invalid COD collected amount.' });
+          res.status(400).json({ error: 'Invalid collected amount.' });
           return;
         }
         codCollectedAmount = Math.round(parsed * 100) / 100;

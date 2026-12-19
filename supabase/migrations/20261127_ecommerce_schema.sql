@@ -2,7 +2,7 @@
 -- Gift Gallery — Hardened E-Commerce Database Migration (Additive & Idempotent)
 -- Target: Existing Supabase public schema
 -- Preserves existing `public.products` and `public.booking_appointments` tables & data.
--- Payment methods: Strictly COD and UPI (No Stripe). Delivery charges: ₹0.
+-- Payment methods: Strictly UPI only. Delivery charges: ₹0.
 --
 -- Security design:
 --   * Products & active categories: Public read; admin-only write.
@@ -508,7 +508,7 @@ CREATE POLICY "Admins can manage customers"
   WITH CHECK (public.is_active_admin());
 
 -- ============================================================================
--- 4. ORDERS (COD & UPI ONLY — NO STRIPE, ₹0 DELIVERY CHARGES)
+-- 4. ORDERS (UPI ONLY — ₹0 DELIVERY CHARGES)
 -- ============================================================================
 
 CREATE SEQUENCE IF NOT EXISTS public.order_number_seq START 1001;
@@ -743,7 +743,7 @@ CREATE POLICY "Admins can manage all order items"
   WITH CHECK (public.is_active_admin());
 
 -- ============================================================================
--- 6. PAYMENT TRACKING (COD & UPI ONLY — NO STRIPE)
+-- 6. PAYMENT TRACKING (UPI ONLY)
 -- ============================================================================
 
 CREATE TABLE IF NOT EXISTS public.payments (
@@ -761,7 +761,7 @@ CREATE TABLE IF NOT EXISTS public.payments (
   upi_target text CHECK (upi_target IS NULL OR upi_target IN ('primary', 'alternate')),
   utr_number text CHECK (utr_number IS NULL OR char_length(trim(utr_number)) BETWEEN 6 AND 40),
   payment_proof_url text NOT NULL DEFAULT '' CHECK (char_length(payment_proof_url) <= 2048),
-  -- COD fields
+  -- Legacy collected payment fields (retained for existing historical orders)
   cod_collected_amount numeric(12, 2) CHECK (cod_collected_amount IS NULL OR cod_collected_amount >= 0),
   cod_collected_at timestamptz,
   -- Admin verification metadata
@@ -890,7 +890,7 @@ CREATE POLICY "Admins can manage all payments"
   USING (public.is_active_admin())
   WITH CHECK (public.is_active_admin());
 
--- Storefront payment configuration (COD & UPI only — NO Stripe, NO unconfirmed UPI IDs)
+-- Storefront payment configuration (UPI only)
 CREATE TABLE IF NOT EXISTS public.store_payment_settings (
   id text PRIMARY KEY DEFAULT 'default' CHECK (id = 'default'),
   payee_name text NOT NULL DEFAULT 'Gift Gallery' CHECK (char_length(trim(payee_name)) BETWEEN 2 AND 120),
@@ -900,7 +900,7 @@ CREATE TABLE IF NOT EXISTS public.store_payment_settings (
   qr_image_url text NOT NULL DEFAULT '' CHECK (char_length(qr_image_url) <= 2048),
   instructions text NOT NULL DEFAULT '' CHECK (char_length(instructions) <= 1000),
   enable_upi boolean NOT NULL DEFAULT false,
-  enable_cod boolean NOT NULL DEFAULT true,
+  enable_cod boolean NOT NULL DEFAULT false,
   updated_by text NOT NULL DEFAULT '',
   updated_at timestamptz NOT NULL DEFAULT now()
 );
@@ -928,7 +928,7 @@ CREATE POLICY "Admins can manage payment settings"
   USING (public.is_active_admin())
   WITH CHECK (public.is_active_admin());
 
--- Seed with COD enabled and empty placeholder UPI fields until store owner confirms live UPI IDs
+-- Seed with UPI payment instructions and empty placeholder UPI fields until store owner confirms live UPI IDs
 INSERT INTO public.store_payment_settings (
   id,
   payee_name,
@@ -945,9 +945,9 @@ VALUES (
   '',
   '',
   '',
-  'Choose Cash on Delivery (COD) with ₹0 delivery charges, or pay via UPI once your store UPI ID is configured in Admin Payment Settings.',
+  'Pay the exact order amount by UPI, then enter the UTR (transaction reference number) to complete your order. Delivery is free.',
   false,
-  true
+  false
 )
 ON CONFLICT (id) DO NOTHING;
 
@@ -1121,18 +1121,14 @@ DECLARE
   v_clean_utr text := NULLIF(trim(COALESCE(p_utr_number, '')), '');
   v_order_items_out jsonb := '[]'::jsonb;
 BEGIN
-  -- 1. Validate payment method & store settings (strictly COD or UPI)
-  IF p_payment_method NOT IN ('COD', 'UPI') THEN
-    RAISE EXCEPTION 'Only COD and UPI payment methods are supported.';
+  -- 1. Validate payment method & store settings (strictly UPI only)
+  IF p_payment_method <> 'UPI' THEN
+    RAISE EXCEPTION 'Pay the exact order amount by UPI, then enter the UTR (transaction reference number) to complete your order. Delivery is free.';
   END IF;
 
   SELECT * INTO v_settings
   FROM public.store_payment_settings
   WHERE id = 'default';
-
-  IF p_payment_method = 'COD' AND NOT COALESCE(v_settings.enable_cod, true) THEN
-    RAISE EXCEPTION 'Cash on Delivery (COD) is currently disabled.';
-  END IF;
 
   IF p_payment_method = 'UPI' THEN
     IF NOT COALESCE(v_settings.enable_upi, false) THEN
@@ -1414,7 +1410,7 @@ GRANT EXECUTE ON FUNCTION public.create_ecommerce_order(
   text, uuid, text, text, text, text, text, text, text, text, jsonb, integer, text, text, text, text
 ) TO service_role;
 
--- Server-only transactional RPC for admin UPI/COD payment verification
+-- Server-only transactional RPC for admin payment verification (supports legacy orders)
 CREATE OR REPLACE FUNCTION public.verify_ecommerce_payment(
   p_payment_id uuid,
   p_next_status text,
