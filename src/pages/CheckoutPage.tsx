@@ -921,8 +921,8 @@ export const CheckoutPage: React.FC = () => {
                       Select Payment Method
                     </h3>
                     <p className="text-xs text-stone-600 leading-relaxed">
-                      Pay securely by UPI. Delivery is free. Pay the exact amount
-                      and enter the UTR (transaction reference) number to complete your order.
+                      Pay the exact order amount by UPI, then enter the UTR (transaction reference
+                      number) to complete your order. Delivery is free.
                     </p>
                   </div>
 
@@ -1202,9 +1202,10 @@ export const CheckoutPage: React.FC = () => {
                               </span>
                             </div>
                             <p className="text-[11px] text-stone-600 mt-0.5">
-                              Pay the exact amount ({formatINR(estimatedTotal)}) via UPI and enter
-                              your UTR (transaction reference) number below to complete your order.
-                              Your order will be saved as <strong>Pending verification</strong>.
+                              Pay the exact order amount ({formatINR(estimatedTotal)}) by UPI, then
+                              enter the UTR (transaction reference number) to complete your order.
+                              Delivery is free. Your order will be saved as{' '}
+                              <strong>Pending verification</strong>.
                             </p>
                           </div>
 

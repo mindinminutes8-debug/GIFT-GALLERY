@@ -44,8 +44,9 @@ export const ShippingPage: React.FC = () => {
             shipment tracking.
           </li>
           <li>
-            <strong>Payment &amp; Delivery Charges:</strong> Pay securely by UPI. Delivery is free
-            across India on all orders.
+            <strong>Payment &amp; Delivery Charges:</strong> Pay the exact order amount by UPI,
+            then enter the UTR (transaction reference number) to complete your order. Delivery is
+            free.
           </li>
           <li>
             <strong>Complimentary Gift Wrapping:</strong> Every order is carefully wrapped with

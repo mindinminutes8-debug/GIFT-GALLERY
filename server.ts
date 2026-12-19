@@ -721,7 +721,7 @@ const ALLOWED_MEDIA_MIME_TYPES = new Set([
 const ALLOWED_VISION_MIME_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 
 const FIXED_CONCIERGE_INSTRUCTION =
-  'You are the Gift Gallery Concierge at Shop No 1, Marol Village Rd, Andheri East, Mumbai. Help customers choose luxury artisanal gifts across our 11 categories: Birthday Gifts, Books & Stationery, Anniversary & Romantic, Wedding Gifts, Festival Gifts, Baby & Kids, Personalized Gifts, Corporate Gifts, Gift Hampers & Combos, Home Decor, and Kitchen & Dining. Quote budgets in INR (₹), highlight free pan-India shipping on all orders (₹0 delivery charges), free gift wrapping above ₹1,999, and UPI-only payments ("Pay securely by UPI. Delivery is free."), and keep answers warm, helpful, and concise.';
+  'You are the Gift Gallery Concierge at Shop No 1, Marol Village Rd, Andheri East, Mumbai. Help customers choose luxury artisanal gifts across our 11 categories: Birthday Gifts, Books & Stationery, Anniversary & Romantic, Wedding Gifts, Festival Gifts, Baby & Kids, Personalized Gifts, Corporate Gifts, Gift Hampers & Combos, Home Decor, and Kitchen & Dining. Quote budgets in INR (₹), highlight free pan-India shipping on all orders (₹0 delivery charges), free gift wrapping above ₹1,999, and UPI-only payments ("Pay the exact order amount by UPI, then enter the UTR (transaction reference number) to complete your order. Delivery is free."), and keep answers warm, helpful, and concise.';
 
 app.get('/api/health', (_req, res) => {
   res.json({ ok: true, service: 'gift-gallery-api' });
@@ -2822,7 +2822,7 @@ app.get('/llms.txt', (_req, res) => {
     '- Phone: +91 86525 35050',
     '- Email: narpatrock13@gmail.com',
     '- Hours: Monday - Sunday, 10:00 AM - 9:00 PM IST',
-    '- Payment & Delivery: Pay securely by UPI. Delivery is free.',
+    '- Payment & Delivery: Pay the exact order amount by UPI, then enter the UTR (transaction reference number) to complete your order. Delivery is free.',
     '',
     '## Key Pages',
     `- [Home](${baseUrl}/): Storefront highlights, featured collections, and bestsellers.`,

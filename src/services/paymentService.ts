@@ -22,7 +22,7 @@ export const DEFAULT_PAYMENT_SETTINGS: PaymentSettings = {
   ifscCode: '',
   bankName: '',
   instructions:
-    'Pay securely by UPI. Delivery is free. Complete your payment using the UPI QR code, Primary UPI ID, or Pay with UPI app button, then enter your 12-digit UTR / Transaction ID below and submit your order for verification.',
+    'Pay the exact order amount by UPI, then enter the UTR (transaction reference number) to complete your order. Delivery is free.',
   uploadedQrUrl: '',
   uploadedQrPath: '',
   enableUpi: true,

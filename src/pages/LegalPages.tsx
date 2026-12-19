@@ -70,8 +70,9 @@ export const LegalPages: React.FC = () => {
               <p>
                 When you browse our catalog or place an order, we may collect the recipient's name,
                 delivery address, contact email, and phone number to fulfill and track your order.
-                Pay securely by UPI. Delivery is free. We collect only your UTR transaction
-                reference and optional payment screenshot for order verification.
+                Pay the exact order amount by UPI, then enter the UTR (transaction reference number)
+                to complete your order. Delivery is free. We collect your UTR transaction reference
+                and optional payment screenshot for order verification.
               </p>
               <h3 className="text-lg font-serif font-bold text-burgundy pt-2">
                 2. How We Use Your Information
@@ -198,8 +199,9 @@ export const LegalPages: React.FC = () => {
                   <strong>Rest of India:</strong> {shippingSettings.zone3Timeline}.
                 </li>
                 <li>
-                  <strong>Payment &amp; Delivery Charges:</strong> Pay securely by UPI. Delivery is
-                  free across India.
+                  <strong>Payment &amp; Delivery Charges:</strong> Pay the exact order amount by UPI,
+                  then enter the UTR (transaction reference number) to complete your order. Delivery
+                  is free.
                 </li>
                 <li>
                   <strong>Personalized Gifts:</strong> Additional 1 to 2 business days for crafting.

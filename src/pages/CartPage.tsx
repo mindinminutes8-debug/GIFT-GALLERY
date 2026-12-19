@@ -161,9 +161,12 @@ export const CartPage: React.FC = () => {
               <ArrowRight className="w-5 h-5" />
             </Link>
 
-            <div className="flex items-center justify-center gap-2 text-xs text-stone-500 text-center">
+            <div className="flex items-center justify-center gap-2 text-xs text-stone-500 text-center leading-relaxed">
               <ShieldCheck className="w-4 h-4 text-gold shrink-0" />
-              <span>Pay securely by UPI. Delivery is free.</span>
+              <span>
+                Pay the exact order amount by UPI, then enter the UTR (transaction reference number)
+                to complete your order. Delivery is free.
+              </span>
             </div>
           </div>
         </div>

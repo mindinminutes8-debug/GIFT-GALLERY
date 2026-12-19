@@ -622,7 +622,7 @@ export const PaymentSettingsPanel: React.FC = () => {
                 className={`input-field h-24 py-3 resize-none ${
                   errors.instructions ? 'border-red-500' : ''
                 }`}
-                placeholder="Pay securely by UPI. Delivery is free. Instructions for UPI payment and submitting UTR..."
+                placeholder="Pay the exact order amount by UPI, then enter the UTR (transaction reference number) to complete your order. Delivery is free."
                 value={form.instructions}
                 onChange={(e) => {
                   setForm((prev) => ({ ...prev, instructions: e.target.value }));
@@ -804,7 +804,7 @@ export const PaymentSettingsPanel: React.FC = () => {
                 )}
 
                 <p className="text-[11px] text-stone-500">
-                  Pay securely by UPI. Delivery is free. Customers pay against server-verified order totals.
+                  Pay the exact order amount by UPI, then enter the UTR (transaction reference number) to complete your order. Delivery is free.
                 </p>
               </div>
 
